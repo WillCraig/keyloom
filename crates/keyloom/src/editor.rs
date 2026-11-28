@@ -1,14 +1,14 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, Entity, IntoElement, ParentElement, Point, Render, Role, SharedString,
-    Styled, TestSupportExt as _, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px,
-    rgb, size,
+    Styled, Subscription, TestSupportExt as _, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, px, rgb, size,
 };
-use keyloom_keymap::{EditError, KeymapFile, PhysicalLayout, key_label};
+use keyloom_keymap::{EditError, KeymapFile, PhysicalLayout, key_label, search_actions};
 
 const UNIT: f32 = 50.0;
 const GAP: f32 = 5.0;
@@ -22,6 +22,12 @@ const ACCENT: u32 = 0x00e2_a14a;
 const INK: u32 = 0x00f4_f0e6;
 const INK_ON_ACCENT: u32 = 0x001a_140c;
 
+struct Pick {
+    binding: String,
+    title: String,
+    detail: String,
+}
+
 pub struct Editor {
     path: PathBuf,
     keymap: KeymapFile,
@@ -29,7 +35,11 @@ pub struct Editor {
     layer: usize,
     selected: Option<usize>,
     binding: Entity<InputState>,
+    search: Entity<InputState>,
+    shown_query: Option<String>,
+    matches: Vec<Pick>,
     status: SharedString,
+    _search_sub: Subscription,
 }
 
 impl Editor {
@@ -42,6 +52,18 @@ impl Editor {
         let keymap = KeymapFile::parse(&keymap_text).map_err(|error| error.to_string())?;
         let layout = load_layout(&path)?;
         let binding = cx.new(|cx| InputState::new(window, cx).placeholder("Binding"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("backspace, equals, layer"));
+        let search_sub = cx.subscribe_in(
+            &search,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                // Typed text, including a composition, is read in render.
+                // `Change` does not fire for marked text.
+                InputEvent::Change | InputEvent::Focus | InputEvent::Blur => {}
+                InputEvent::PressEnter { .. } => this.apply_first(window, cx),
+            },
+        );
         let mut editor = Self {
             path,
             keymap,
@@ -49,8 +71,13 @@ impl Editor {
             layer: 0,
             selected: None,
             binding,
+            search,
+            shown_query: None,
+            matches: Vec::new(),
             status: "Open".into(),
+            _search_sub: search_sub,
         };
+        editor.sync_search(cx);
         if !editor.keymap.matches_layout_len(editor.layout.len()) {
             editor.status = format!(
                 "Layout has {} keys and a layer does not",
@@ -132,6 +159,54 @@ impl Editor {
         cx.notify();
     }
 
+    fn sync_search(&mut self, cx: &App) {
+        let query = self.search.read(cx).value().to_string();
+        if self.shown_query.as_deref() == Some(query.as_str()) {
+            return;
+        }
+        self.matches = search_actions(&query)
+            .into_iter()
+            .map(|action| Pick {
+                binding: action.binding.clone(),
+                title: action.title.clone(),
+                detail: action.detail.clone(),
+            })
+            .collect();
+        self.shown_query = Some(query);
+    }
+
+    fn apply_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(binding) = self.matches.first().map(|pick| pick.binding.clone()) else {
+            self.status = "No matching key".into();
+            cx.notify();
+            return;
+        };
+        self.apply_binding(&binding, window, cx);
+    }
+
+    fn apply_pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(binding) = self.matches.get(index).map(|pick| pick.binding.clone()) else {
+            return;
+        };
+        self.apply_binding(&binding, window, cx);
+    }
+
+    fn apply_binding(&mut self, binding: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_none() {
+            self.status = "Select a key first".into();
+            cx.notify();
+            return;
+        }
+        self.binding.update(cx, |state, cx| {
+            state.set_value(SharedString::from(binding.to_owned()), window, cx);
+        });
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        cx.notify();
+    }
+
     fn aligned(&self) -> bool {
         self.keymap.matches_layout_len(self.layout.len())
     }
@@ -183,6 +258,72 @@ impl Editor {
         keys
     }
 
+    fn finder(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let picks = self.pick_buttons(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .bg(rgb(BAR))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(div().text_sm().flex_shrink_0().child("Find"))
+                    .child(
+                        Input::new(&self.search)
+                            .id("find-key")
+                            .w(px(280.))
+                            .aria_label("Search keys"),
+                    )
+                    .child(
+                        div()
+                            .id("hint")
+                            .text_sm()
+                            .child("Type a plain name. Save changes only the selected key.")
+                            .test_support(),
+                    ),
+            )
+            .child(div().flex().flex_row().flex_wrap().gap_2().children(picks))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(div().text_sm().child("Binding"))
+                    .child(
+                        Input::new(&self.binding)
+                            .id("binding")
+                            .w(px(360.))
+                            .aria_label("Binding"),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn pick_buttons(&mut self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let mut buttons = Vec::new();
+        for (index, pick) in self.matches.iter().enumerate() {
+            let title = pick.title.clone();
+            let detail = pick.detail.clone();
+            buttons.push(
+                Button::new(SharedString::from(format!("pick-{index}")))
+                    .label(title)
+                    .tooltip(detail)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.apply_pick(index, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        buttons
+    }
+
     fn layer_elements(&mut self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
         let layer = self.layer;
         let mut layers = Vec::new();
@@ -213,6 +354,7 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_search(cx);
         let (board_w, board_h) = self.layout.extent();
         let keys = self.key_elements(cx);
         let layers = self.layer_elements(cx);
@@ -266,22 +408,7 @@ impl Render for Editor {
                         .children(keys),
                 ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_4()
-                    .py_3()
-                    .bg(rgb(BAR))
-                    .child(div().text_sm().child("Binding"))
-                    .child(
-                        Input::new(&self.binding)
-                            .id("binding")
-                            .w(px(360.))
-                            .aria_label("Binding"),
-                    ),
-            )
+            .child(self.finder(cx))
     }
 }
 
@@ -436,6 +563,49 @@ mod tests {
             end_after -= 1;
         }
         (start, end_before, end_after)
+    }
+
+    #[gpui_kit::test]
+    fn searching_for_a_key_and_saving_changes_only_that_binding(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!(
+            "keyloom-e2e-search-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("adv360.keymap");
+        let original = include_str!("../../../fixtures/adv360/stock.keymap");
+        std::fs::write(&path, original).expect("keymap");
+        std::fs::write(
+            dir.join("info.json"),
+            include_str!("../../../fixtures/adv360/info.json"),
+        )
+        .expect("layout");
+
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-0", cx);
+            window.click("find-key", cx);
+            window.input("q", cx);
+            assert_eq!(window.find("pick-0").label(), Some("Q"));
+            window.click("pick-0", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+        })
+        .expect("window");
+
+        let saved = std::fs::read_to_string(&path).expect("saved keymap");
+        let (start, end_before, end_after) = changed_ends(original, &saved);
+        assert!(original[..start].ends_with("&kp "));
+        assert_eq!(&original[start..end_before], "EQUAL");
+        assert_eq!(&saved[start..end_after], "Q");
+        assert!(saved.contains("#include <behaviors.dtsi>"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
