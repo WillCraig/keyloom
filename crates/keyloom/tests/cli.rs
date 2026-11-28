@@ -318,6 +318,79 @@ fn import_finds_one_keymap_and_refuses_two() {
 }
 
 #[test]
+fn every_subcommand_runs_on_adv360_and_the_corpus() {
+    for name in [
+        "adv360/stock.keymap",
+        "adv360/mouse.keymap",
+        "corpus/corne.keymap",
+        "corpus/cradio.keymap",
+        "corpus/kyria.keymap",
+        "corpus/lily58.keymap",
+        "corpus/sofle.keymap",
+        "synthetic/defines.keymap",
+    ] {
+        let dir = temp_dir(&name.replace('/', "-"));
+        let source = std::fs::read(fixture(name)).expect(name);
+        let path = dir.join("board.keymap");
+        std::fs::write(&path, &source).expect("copy");
+        if name.starts_with("adv360/") {
+            std::fs::write(
+                dir.join("info.json"),
+                std::fs::read(fixture("adv360/info.json")).expect("info"),
+            )
+            .expect("info");
+        }
+        let path_str = path.to_str().expect("utf8");
+        let svg = dir.join("layout.svg");
+        let svg_str = svg.to_str().expect("utf8");
+        let dir_str = dir.to_str().expect("utf8");
+        let cases: &[(&[&str], &str)] = &[
+            (&["inspect", path_str, "--json"], "\"command\": \"inspect\""),
+            (
+                &["get", path_str, "--layer", "0", "--key", "0", "--json"],
+                "\"binding\"",
+            ),
+            (
+                &[
+                    "set",
+                    path_str,
+                    "--layer",
+                    "0",
+                    "--key",
+                    "0",
+                    "--binding",
+                    "&kp Q",
+                    "--dry-run",
+                    "--json",
+                ],
+                "\"dry_run\": true",
+            ),
+            (&["diff", path_str, "--json"], "\"command\": \"diff\""),
+            (&["validate", path_str, "--json"], "\"ok\": true"),
+            (
+                &["render", path_str, "--out", svg_str, "--dry-run", "--json"],
+                "\"wrote\": false",
+            ),
+            (
+                &["import", dir_str, "--dry-run", "--json"],
+                "\"command\": \"import\"",
+            ),
+        ];
+        for (argv, needle) in cases {
+            let (code, stdout, stderr) = spawn(argv);
+            assert_eq!(code, 0, "{name} {argv:?}\n{stderr}\n{stdout}");
+            assert!(
+                stdout.contains(needle),
+                "{name} {argv:?} missing {needle}\n{stdout}"
+            );
+        }
+        assert_eq!(std::fs::read(&path).expect("untouched"), source);
+        assert!(!svg.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn validate_accepts_the_fixture_corpus() {
     for name in [
         "adv360/stock.keymap",
