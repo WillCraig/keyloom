@@ -1,0 +1,23 @@
+name: Rust setup
+description: Pin the toolchain and warm the build caches
+inputs:
+  components:
+    description: rustup components, comma-separated
+    required: false
+    default: rustfmt,clippy
+  gui:
+    description: Install Linux libraries GPUI needs
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@1.100.1
+      with:
+        components: ${{ inputs.components }}
+    - uses: mozilla-actions/sccache-action@v0.0.11
+    - uses: Swatinem/rust-cache@v2
+    - name: Linux GUI libraries
+      if: inputs.gui == 'true' && runner.os == 'Linux'
+      shell: bash
+      run: bash script/linux-gui-deps.sh
