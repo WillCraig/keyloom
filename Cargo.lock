@@ -3938,7 +3938,9 @@ name = "keyloom"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "insta",
  "keyloom-keymap",
+ "serde_json",
 ]
 
 [[package]]

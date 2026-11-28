@@ -1,0 +1,18 @@
+---
+source: crates/keyloom/tests/cli.rs
+expression: "redact(&stdout, &path)"
+---
+{
+  "ok": true,
+  "command": "set",
+  "path": "KEYMAP",
+  "layer": 0,
+  "key": 0,
+  "before": "&kp EQUAL",
+  "after": "&kp Q",
+  "changed": true,
+  "dry_run": false,
+  "wrote": true,
+  "before_bytes": 5155,
+  "after_bytes": 5151
+}
