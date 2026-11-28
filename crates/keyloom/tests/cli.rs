@@ -64,16 +64,16 @@ fn help_and_usage_have_stable_exit_codes() {
     let (code, stdout, stderr) = run(&["help"]);
     assert_eq!(code, 0);
     assert!(stdout.contains("keyloom inspect"));
-    assert!(stderr.is_empty());
+    assert_eq!(stderr, "");
 
     let (code, stdout, stderr) = run(&["--json", "--help"]);
     assert_eq!(code, 0);
     assert!(stdout.contains("\"command\": \"help\""));
-    assert!(stderr.is_empty());
+    assert_eq!(stderr, "");
 
     let (code, stdout, stderr) = run(&[]);
     assert_eq!(code, 2);
-    assert!(stdout.is_empty());
+    assert_eq!(stdout, "");
     assert!(stderr.contains("usage:"));
 
     let (code, stdout, _) = run(&["--json"]);
@@ -104,7 +104,7 @@ fn inspect_json_schema() {
     let path = write_tiny(&dir);
     let (code, stdout, stderr) = run(&["inspect", path.to_str().expect("utf8"), "--json"]);
     assert_eq!(code, 0, "{stderr}");
-    assert!(stderr.is_empty());
+    assert_eq!(stderr, "");
     insta::assert_snapshot!(redact(&stdout, &path));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -222,7 +222,7 @@ fn diff_and_validate_compare_keymap_json() {
     let (code, stdout, stderr) = run(&["validate", path.to_str().expect("utf8"), "--json"]);
     assert_eq!(code, 1, "{stdout}{stderr}");
     assert!(stdout.contains("does not match"));
-    assert!(stderr.is_empty());
+    assert_eq!(stderr, "");
 
     std::fs::write(
         dir.join("keymap.json"),

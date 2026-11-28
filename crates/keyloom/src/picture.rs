@@ -4,6 +4,8 @@
 //! the same placement the window uses. SVG carries the legend as text.
 //! PNG is the same rectangles, for a file a browser or an agent can open.
 
+use std::fmt::Write as _;
+
 use keyloom_keymap::{KeymapFile, PhysicalLayout, key_label};
 
 const UNIT: f32 = 28.0;
@@ -97,10 +99,7 @@ fn placed_keys(
             continue;
         };
         let key = &layout.keys()[index];
-        let label = keymap
-            .binding(layer, index)
-            .map(key_label)
-            .unwrap_or_default();
+        let label = keymap.binding(layer, index).map_or_default(key_label);
         boxes.push(KeyBox {
             x: snap_i32(PAD + (center_x - key.w / 2.0) * UNIT),
             y: top + snap_i32((center_y - key.h / 2.0) * UNIT),
@@ -123,10 +122,7 @@ fn grid_keys(keymap: &KeymapFile, layer: usize, top: i32) -> (i32, i32, Vec<KeyB
     for index in 0..count {
         let column = index % COLUMNS;
         let row = index / COLUMNS;
-        let label = keymap
-            .binding(layer, index)
-            .map(key_label)
-            .unwrap_or_default();
+        let label = keymap.binding(layer, index).map_or_default(key_label);
         boxes.push(KeyBox {
             x: snap_i32(PAD + f32_from_usize(column) * CELL),
             y: top + snap_i32(f32_from_usize(row) * CELL),
@@ -147,19 +143,22 @@ fn to_svg(canvas: &Canvas) -> String {
         w = canvas.width,
         h = canvas.height,
     );
-    svg.push_str(&format!(
-        "<rect width=\"100%\" height=\"100%\" fill=\"#{:02x}{:02x}{:02x}\"/>\n",
+    let _ = writeln!(
+        svg,
+        "<rect width=\"100%\" height=\"100%\" fill=\"#{:02x}{:02x}{:02x}\"/>",
         CANVAS[0], CANVAS[1], CANVAS[2]
-    ));
+    );
     for (x, y, title) in &canvas.titles {
-        svg.push_str(&format!(
-            "<text x=\"{x}\" y=\"{y}\" fill=\"{INK}\" font-family=\"sans-serif\" font-size=\"13\">{text}</text>\n",
+        let _ = writeln!(
+            svg,
+            "<text x=\"{x}\" y=\"{y}\" fill=\"{INK}\" font-family=\"sans-serif\" font-size=\"13\">{text}</text>",
             text = xml_escape(title),
-        ));
+        );
     }
     for key in &canvas.keys {
-        svg.push_str(&format!(
-            "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"4\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>\n",
+        let _ = writeln!(
+            svg,
+            "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"4\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>",
             x = key.x,
             y = key.y,
             w = key.w,
@@ -167,14 +166,15 @@ fn to_svg(canvas: &Canvas) -> String {
             r = KEY[0],
             g = KEY[1],
             b = KEY[2],
-        ));
+        );
         if !key.label.is_empty() {
             let tx = key.x + key.w / 2;
             let ty = key.y + key.h / 2 + 4;
-            svg.push_str(&format!(
-                "<text x=\"{tx}\" y=\"{ty}\" fill=\"{INK}\" font-family=\"sans-serif\" font-size=\"11\" text-anchor=\"middle\">{text}</text>\n",
+            let _ = writeln!(
+                svg,
+                "<text x=\"{tx}\" y=\"{ty}\" fill=\"{INK}\" font-family=\"sans-serif\" font-size=\"11\" text-anchor=\"middle\">{text}</text>",
                 text = xml_escape(&key.label),
-            ));
+            );
         }
     }
     svg.push_str("</svg>\n");
@@ -218,11 +218,12 @@ fn to_png(canvas: &Canvas) -> Result<Vec<u8>, String> {
 }
 
 fn fill(pixels: &mut [u8], color: [u8; 3]) {
-    for chunk in pixels.chunks_exact_mut(3) {
-        chunk.copy_from_slice(&color);
+    for chunk in pixels.as_chunks_mut::<3>().0 {
+        *chunk = color;
     }
 }
 
+#[derive(Clone, Copy)]
 struct Rect {
     x: i32,
     y: i32,
@@ -266,16 +267,16 @@ fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, String>
     ihdr.extend_from_slice(&width.to_be_bytes());
     ihdr.extend_from_slice(&height.to_be_bytes());
     ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
-    png.extend(chunk(b"IHDR", &ihdr));
-    png.extend(chunk(b"IDAT", &zlib_store(&raw)));
-    png.extend(chunk(b"IEND", &[]));
+    png.extend(chunk(*b"IHDR", &ihdr));
+    png.extend(chunk(*b"IDAT", &zlib_store(&raw)));
+    png.extend(chunk(*b"IEND", &[]));
     Ok(png)
 }
 
-fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(12 + data.len());
     out.extend_from_slice(&u32_len(data.len()).to_be_bytes());
-    out.extend_from_slice(kind);
+    out.extend_from_slice(&kind);
     out.extend_from_slice(data);
     let crc = crc32(&out[4..]);
     out.extend_from_slice(&crc.to_be_bytes());
@@ -365,7 +366,7 @@ fn usize_from_i32(value: i32) -> usize {
 }
 
 fn f32_from_usize(value: usize) -> f32 {
-    u16::try_from(value).map(f32::from).unwrap_or(8192.0)
+    u16::try_from(value).map_or(8192.0, f32::from)
 }
 
 #[cfg(test)]
@@ -398,8 +399,10 @@ mod tests {
         let (width, height, pixels) = stored_inflate(&picture.png).expect("png");
         assert_eq!((width, height), (picture.width, picture.height));
         let painted = pixels
-            .chunks_exact(3)
-            .filter(|pixel| *pixel == [0x2a, 0x28, 0x33])
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|pixel| **pixel == [0x2a, 0x28, 0x33])
             .count();
         assert!(painted > 20, "key pixels {painted}");
     }

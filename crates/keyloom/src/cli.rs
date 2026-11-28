@@ -4,6 +4,7 @@
 //! a file failed. Exit 2 means the command line was wrong. `--json` prints
 //! one JSON document on stdout either way. `--dry-run` skips every write.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use keyloom_keymap::{KeymapFile, PhysicalLayout, key_label};
@@ -138,7 +139,7 @@ fn push_json(out: &mut String, value: &Value) {
             out.push('\n');
         }
         Err(error) => {
-            out.push_str(&format!("{{\"ok\":false,\"error\":\"{error}\"}}\n"));
+            let _ = writeln!(out, "{{\"ok\":false,\"error\":\"{error}\"}}");
         }
     }
 }
@@ -401,17 +402,16 @@ fn validate(path: &Path) -> Result<Report, CliError> {
 }
 
 fn problems_text(value: &Value) -> String {
-    value
-        .get("problems")
-        .and_then(Value::as_array)
-        .map(|items| {
+    value.get("problems").and_then(Value::as_array).map_or_else(
+        || "validation failed".to_owned(),
+        |items| {
             items
                 .iter()
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
                 .join("\n")
-        })
-        .unwrap_or_else(|| "validation failed".to_owned())
+        },
+    )
 }
 
 fn render(path: &Path, out: &Path, dry_run: bool) -> Result<Report, CliError> {
@@ -498,7 +498,7 @@ fn import(dir: &Path, out: Option<&Path>, dry_run: bool) -> Result<Report, CliEr
         "keymap": keymap_path.display().to_string(),
         "info": info.as_ref().map(|path| path.display().to_string()),
         "layers": keymap.layers().len(),
-        "keys": keymap.layers().first().map(keyloom_keymap::Layer::len).unwrap_or(0),
+        "keys": keymap.layers().first().map_or(0, keyloom_keymap::Layer::len),
         "out": out.map(|path| path.display().to_string()),
         "dry_run": dry_run,
         "wrote": wrote,
@@ -538,8 +538,7 @@ fn resolve_key(
         let label = key_label(binding);
         let legend = layout
             .and_then(|item| item.keys().get(index))
-            .map(|item| item.legend.as_str())
-            .unwrap_or("");
+            .map_or("", |item| item.legend.as_str());
         let token = binding.split_whitespace().nth(1).unwrap_or("");
         let fields = [binding, label.as_str(), legend, token];
         if fields.iter().any(|field| field.to_lowercase() == needle) {
