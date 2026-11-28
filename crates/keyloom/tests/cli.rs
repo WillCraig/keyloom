@@ -55,8 +55,39 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn redact_path(text: &str, path: &Path, token: &str) -> String {
+    let shown = path.display().to_string();
+    // serde_json writes each backslash as two characters, and Windows
+    // `display` uses backslashes. Snapshots keep the forward-slash form.
+    let escaped = shown.replace('\\', "\\\\");
+    text.replace(&format!("{escaped}\\\\"), &format!("{token}/"))
+        .replace(&format!("{escaped}/"), &format!("{token}/"))
+        .replace(&escaped, token)
+        .replace(&format!("{shown}\\"), &format!("{token}/"))
+        .replace(&format!("{shown}/"), &format!("{token}/"))
+        .replace(&shown, token)
+}
+
 fn redact(text: &str, path: &Path) -> String {
-    text.replace(&path.display().to_string(), "KEYMAP")
+    redact_path(text, path, "KEYMAP")
+}
+
+#[test]
+fn redaction_hides_json_escaped_windows_paths() {
+    let path = Path::new(r"C:\Users\RUNNER~1\Temp\board.keymap");
+    let shown = path.display().to_string().replace('\\', "\\\\");
+    let stdout = format!(r#"{{"path": "{shown}"}}"#);
+    assert_eq!(redact(&stdout, path), r#"{"path": "KEYMAP"}"#);
+
+    let dir = Path::new(r"C:\Users\RUNNER~1\Temp\keyloom-cli-diff");
+    let escaped = dir.display().to_string().replace('\\', "\\\\");
+    let diff = format!(
+        "{{\"path\": \"{escaped}\\\\board.keymap\", \"against\": \"{escaped}\\\\keymap.json\"}}"
+    );
+    assert_eq!(
+        redact_path(&diff, dir, "DIR"),
+        "{\"path\": \"DIR/board.keymap\", \"against\": \"DIR/keymap.json\"}"
+    );
 }
 
 #[test]
@@ -214,10 +245,7 @@ fn diff_and_validate_compare_keymap_json() {
     std::fs::write(dir.join("keymap.json"), r#"{"layers":[["&kp Q","&kp N"]]}"#).expect("json");
     let (code, stdout, _) = run(&["diff", path.to_str().expect("utf8"), "--json"]);
     assert_eq!(code, 0);
-    insta::assert_snapshot!(
-        "diff_json",
-        stdout.replace(&dir.display().to_string(), "DIR")
-    );
+    insta::assert_snapshot!("diff_json", redact_path(&stdout, &dir, "DIR"));
 
     let (code, stdout, stderr) = run(&["validate", path.to_str().expect("utf8"), "--json"]);
     assert_eq!(code, 1, "{stdout}{stderr}");
@@ -274,10 +302,7 @@ fn render_writes_svg_and_png_unless_dry_run() {
     assert_eq!(code, 0, "{stderr}\n{stdout}");
     let bytes = std::fs::read(&png).expect("png");
     assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-    insta::assert_snapshot!(
-        "render_json",
-        stdout.replace(&dir.display().to_string(), "DIR")
-    );
+    insta::assert_snapshot!("render_json", redact_path(&stdout, &dir, "DIR"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
