@@ -1,0 +1,13 @@
+[files]
+extend-exclude = [
+    "fixtures/",
+    "target/",
+    "fuzz/target/",
+    "Cargo.lock",
+    "*.snap",
+    "docs/",
+]
+
+[default.extend-words]
+keyloom = "keyloom"
+keymap = "keymap"

@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.keymap text eol=lf
+*.snap text eol=lf
+*.json text eol=lf

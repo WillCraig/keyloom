@@ -1,0 +1,107 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-setup
+        with:
+          gui: "true"
+      - uses: taiki-e/install-action@cargo-deny
+      - uses: taiki-e/install-action@cargo-machete
+      - uses: crate-ci/typos@v1
+      - name: actionlint
+        run: |
+          bash <(curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -color
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --features keyloom/test-support -- -D warnings
+      - name: cargo deny
+        run: cargo deny check
+      - name: unused dependencies
+        run: cargo machete
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-setup
+        with:
+          gui: "true"
+      - uses: taiki-e/install-action@nextest
+      - name: nextest
+        run: cargo nextest run --workspace --all-targets --features keyloom/test-support
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-setup
+        with:
+          components: rustfmt,clippy,llvm-tools-preview
+          gui: "true"
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: llvm-cov
+        run: bash script/coverage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            target/lcov.info
+            target/cov.json
+          if-no-files-found: error
+
+  smoke:
+    name: smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-setup
+        with:
+          gui: "true"
+      - name: Build and capture the window
+        run: |
+          cargo build -p keyloom
+          mkdir -p "$RUNNER_TEMP/keymap"
+          cp fixtures/adv360/mouse.keymap "$RUNNER_TEMP/keymap/adv360.keymap"
+          cp fixtures/adv360/info.json "$RUNNER_TEMP/keymap/info.json"
+          xvfb-run -a -s '-screen 0 1400x900x24' \
+            script/smoke.sh "$RUNNER_TEMP/keymap/adv360.keymap" smoke.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-screenshot
+          path: |
+            smoke.png
+            smoke.png.log
+          if-no-files-found: warn

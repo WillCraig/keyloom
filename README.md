@@ -1,2 +1,52 @@
 # keyloom
-Native Rust + GPUI keymap editor for ZMK keyboards (Kinesis Advantage360 Pro first). Working name.
+
+Native desktop editor for ZMK `.keymap` files. The first board is the Kinesis Advantage360 Pro.
+
+Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and saves a binding by splicing that span. The rest of the file, including comments and `#include` lines, stays byte for byte. Live ZMK Studio, GitHub firmware builds, and `keymap.json` sync are later milestones and are not in this tree.
+
+## Build
+
+Rust 1.100.1 (`rust-toolchain.toml`). On Linux, GPUI needs the libraries in `script/linux-gui-deps.sh`.
+
+```sh
+script/linux-gui-deps.sh
+cargo run -p keyloom -- path/to/file.keymap
+```
+
+Put `info.json` next to the keymap. If it is absent, keyloom uses the bundled Adv360 layout. The window title is `keyloom`.
+
+![Adv360 keymap open in keyloom](docs/open.png)
+
+![The same keymap after changing the equals key to Q](docs/edited.png)
+
+## Tests
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features keyloom/test-support -- -D warnings
+cargo nextest run --workspace --all-targets --features keyloom/test-support
+bash script/coverage.sh
+```
+
+`keyloom-keymap` is the byte-stable parser. Its tests are unit cases, `proptest` splice round-trips, `insta` snapshots, and golden files under `fixtures/`. `keyloom` has a GPUI test that opens a temp keymap, selects a key, replaces the binding, saves, and checks the diff. `script/smoke.sh` launches the real binary under an X server and checks that the screenshot contains the keycaps.
+
+The weekly fuzz workflow runs `cargo fuzz` against the parser for two minutes. It is not a pull-request check.
+
+## Branch protection
+
+This repository is public, so GitHub-hosted minutes are free. Required checks, as they appear in the branch protection list:
+
+| Check | What it runs |
+| --- | --- |
+| `ci / lint` | `cargo fmt --check`, clippy `-D warnings` (pedantic, with the allows in `Cargo.toml`), `cargo deny`, `cargo machete`, `typos`, `actionlint` |
+| `ci / test (ubuntu-latest)` | `cargo nextest` for the library and the GPUI interaction test |
+| `ci / test (macos-latest)` | the same nextest suite |
+| `ci / coverage` | `cargo llvm-cov` for the workspace. The job fails when `keyloom-keymap` line coverage drops below `coverage-floor.txt`. The first measurement was 85.99% (448 of 521 lines). The floor is 85, that percentage rounded down. The lcov file is uploaded. |
+| `ci / smoke` | release-debug binary under Xvfb, screenshot artifact, keycap pixel check |
+
+`ci / test (windows-latest)` runs the same suite and is allowed to fail until GPUI links there. Do not require it yet. `fuzz / fuzz parse` is weekly. `release / release (...)` builds a binary per OS on `main` and uploads it. The Windows release is allowed to fail. Pull requests cancel older runs on the same branch. Workflows do not use path filters.
+
+## Credits
+
+The keymap bytes are the file. tree-sitter-devicetree parses them. The Adv360 layout and stock keymap come from Kinesis `Adv360-Pro-ZMK` (MIT). The mouse keymap is from Will Craig's branch of that repo. The other fixtures are MIT ZMK examples. UI is GPUI Kit 0.11.0 (Apache-2.0). See `THIRD-PARTY.md`.

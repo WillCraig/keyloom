@@ -1,0 +1,17 @@
+#define LAYER_TAP 2
+#include <dt-bindings/zmk/keys.h>
+#include "local.dtsi"
+
+/* file comment stays */
+/ {
+    keymap {
+        compatible = "zmk,keymap";
+        default_layer {
+            display-name = "Base";
+            bindings = <
+                &kp A /* keep me */ &kp B
+                &msc MOVE_X(-64) &none
+            >;
+        };
+    };
+};
