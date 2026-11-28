@@ -12,8 +12,9 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: dtolnay/rust-toolchain@1.100.1
+    - uses: dtolnay/rust-toolchain@stable
       with:
+        toolchain: "1.100.1"
         components: ${{ inputs.components }}
     - uses: mozilla-actions/sccache-action@v0.0.11
     - uses: Swatinem/rust-cache@v2
