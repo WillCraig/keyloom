@@ -4,9 +4,11 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 mkdir -p target
-cargo llvm-cov --workspace --all-targets --features keyloom/test-support \
+cargo llvm-cov --profile ci --workspace --all-targets --features keyloom/test-support \
   --json --output-path target/cov.json
-cargo llvm-cov report --lcov --output-path target/lcov.info
+# `report` does not reuse the profile from the command above. Without
+# `--profile ci` it looks for objects under target/llvm-cov-target/debug.
+cargo llvm-cov report --profile ci --lcov --output-path target/lcov.info
 python3 - "$root/coverage-floor.txt" "$root/target/cov.json" <<'PY'
 import json
 import sys

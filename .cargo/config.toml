@@ -1,0 +1,3 @@
+# Linux links with mold. macOS keeps the system linker (ld-prime on current Xcode).
+[target.'cfg(target_os = "linux")']
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]

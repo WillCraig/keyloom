@@ -37,8 +37,8 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo clippy --workspace --all-targets --features keyloom/test-support -- -D warnings
+          cargo clippy --profile ci --workspace --all-targets -- -D warnings
+          cargo clippy --profile ci --workspace --all-targets --features keyloom/test-support -- -D warnings
       - name: cargo deny
         run: cargo deny check
       - name: unused dependencies
@@ -59,7 +59,7 @@ jobs:
           gui: "true"
       - uses: taiki-e/install-action@nextest
       - name: nextest
-        run: cargo nextest run --workspace --all-targets --features keyloom/test-support
+        run: cargo nextest run --cargo-profile ci --workspace --all-targets --features keyloom/test-support
 
   coverage:
     name: coverage
@@ -91,12 +91,12 @@ jobs:
           gui: "true"
       - name: Build and capture the window
         run: |
-          cargo build -p keyloom
+          cargo build --profile ci -p keyloom
           mkdir -p "$RUNNER_TEMP/keymap"
           cp fixtures/adv360/mouse.keymap "$RUNNER_TEMP/keymap/adv360.keymap"
           cp fixtures/adv360/info.json "$RUNNER_TEMP/keymap/info.json"
           xvfb-run -a -s '-screen 0 1400x900x24' \
-            script/smoke.sh "$RUNNER_TEMP/keymap/adv360.keymap" smoke.png
+            script/smoke.sh "$RUNNER_TEMP/keymap/adv360.keymap" smoke.png target/ci/keyloom
       - uses: actions/upload-artifact@v4
         if: always()
         with:
