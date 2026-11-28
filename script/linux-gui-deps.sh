@@ -3,6 +3,7 @@ set -euo pipefail
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential \
+  mold \
   cmake \
   pkg-config \
   libssl-dev \
