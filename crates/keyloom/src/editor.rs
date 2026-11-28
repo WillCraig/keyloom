@@ -1,0 +1,448 @@
+use std::path::{Path, PathBuf};
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, Context, Entity, IntoElement, ParentElement, Point, Render, Role, SharedString,
+    Styled, TestSupportExt as _, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px,
+    rgb, size,
+};
+use keyloom_keymap::{EditError, KeymapFile, PhysicalLayout, key_label};
+
+const UNIT: f32 = 50.0;
+const GAP: f32 = 5.0;
+const PAD: f32 = 24.0;
+const CANVAS: u32 = 0x0014_141a;
+const BAR: u32 = 0x001c_1b22;
+const KEY: u32 = 0x002a_2833;
+const KEY_EDGE: u32 = 0x003c_3948;
+const KEY_CHOSEN: u32 = 0x003d_3424;
+const ACCENT: u32 = 0x00e2_a14a;
+const INK: u32 = 0x00f4_f0e6;
+const INK_ON_ACCENT: u32 = 0x001a_140c;
+
+pub struct Editor {
+    path: PathBuf,
+    keymap: KeymapFile,
+    layout: PhysicalLayout,
+    layer: usize,
+    selected: Option<usize>,
+    binding: Entity<InputState>,
+    status: SharedString,
+}
+
+impl Editor {
+    pub fn open(
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self, String> {
+        let keymap_text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        let keymap = KeymapFile::parse(&keymap_text).map_err(|error| error.to_string())?;
+        let layout = load_layout(&path)?;
+        let binding = cx.new(|cx| InputState::new(window, cx).placeholder("Binding"));
+        let mut editor = Self {
+            path,
+            keymap,
+            layout,
+            layer: 0,
+            selected: None,
+            binding,
+            status: "Open".into(),
+        };
+        if !editor.keymap.matches_layout_len(editor.layout.len()) {
+            editor.status = format!(
+                "Layout has {} keys and a layer does not",
+                editor.layout.len()
+            )
+            .into();
+        }
+        Ok(editor)
+    }
+
+    fn field_text(&self, cx: &App) -> String {
+        self.binding.read(cx).value().to_string()
+    }
+
+    fn commit_field(&mut self, cx: &App) -> bool {
+        let Some(index) = self.selected else {
+            return true;
+        };
+        let text = self.field_text(cx);
+        let before = self.keymap.source().to_owned();
+        match self.keymap.replace_binding(self.layer, index, &text) {
+            Ok(()) => {
+                if self.keymap.source() != before {
+                    self.status = "Edited".into();
+                }
+                true
+            }
+            Err(error @ (EditError::Rejected | EditError::Unstable)) => {
+                self.status = error.to_string().into();
+                false
+            }
+            Err(EditError::OutOfRange) => true,
+        }
+    }
+
+    fn select_key(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keymap.binding(self.layer, index).is_none() {
+            self.status = "No binding on this layer".into();
+            cx.notify();
+            return;
+        }
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        self.selected = Some(index);
+        let text = self
+            .keymap
+            .binding(self.layer, index)
+            .unwrap_or("")
+            .to_owned();
+        self.binding.update(cx, |state, cx| {
+            state.set_value(SharedString::from(text), window, cx);
+            state.select_all(window, cx);
+            state.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn select_layer(&mut self, layer: usize, cx: &mut Context<Self>) {
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        self.layer = layer;
+        self.selected = None;
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        self.status = match self.keymap.write(&self.path) {
+            Ok(()) => "Saved".into(),
+            Err(error) => format!("Save failed: {error}").into(),
+        };
+        cx.notify();
+    }
+
+    fn aligned(&self) -> bool {
+        self.keymap.matches_layout_len(self.layout.len())
+    }
+
+    fn key_elements(&mut self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let layer = self.layer;
+        let selected = self.selected;
+        let aligned = self.aligned();
+        let mut keys = Vec::new();
+        for index in 0..self.layout.len() {
+            let Some((center_x, center_y)) = self.layout.key_center(index) else {
+                continue;
+            };
+            let key = &self.layout.keys()[index];
+            let label = if aligned {
+                self.keymap.binding(layer, index).map_or_default(key_label)
+            } else {
+                key.legend.clone()
+            };
+            let chosen = selected == Some(index);
+            let left = PAD + (center_x - key.w / 2.0) * UNIT;
+            let top = PAD + (center_y - key.h / 2.0) * UNIT;
+            keys.push(
+                div()
+                    .id(SharedString::from(format!("key-{index}")))
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(key.w * UNIT - GAP))
+                    .h(px(key.h * UNIT - GAP))
+                    .rounded_md()
+                    .bg(rgb(if chosen { KEY_CHOSEN } else { KEY }))
+                    .border_1()
+                    .border_color(rgb(if chosen { ACCENT } else { KEY_EDGE }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(rgb(INK))
+                    .cursor_pointer()
+                    .child(label)
+                    .test_support()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_key(index, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        keys
+    }
+
+    fn layer_elements(&mut self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        let layer = self.layer;
+        let mut layers = Vec::new();
+        for (index, item) in self.keymap.layers().iter().enumerate() {
+            let name = item.display_name().unwrap_or(item.name()).to_owned();
+            let active = index == layer;
+            layers.push(
+                div()
+                    .id(SharedString::from(format!("layer-{index}")))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(if active { ACCENT } else { KEY }))
+                    .text_color(rgb(if active { INK_ON_ACCENT } else { INK }))
+                    .text_sm()
+                    .cursor_pointer()
+                    .child(name)
+                    .test_support()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_layer(index, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        layers
+    }
+}
+
+impl Render for Editor {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (board_w, board_h) = self.layout.extent();
+        let keys = self.key_elements(cx);
+        let layers = self.layer_elements(cx);
+        let path_label = self
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("keymap")
+            .to_owned();
+        let status = self.status.clone();
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(CANVAS))
+            .text_color(rgb(INK))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_3()
+                    .bg(rgb(BAR))
+                    .child(div().text_sm().flex_shrink_0().child(path_label))
+                    .children(layers)
+                    .child(
+                        Button::new("save")
+                            .label("Save")
+                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+                    )
+                    .child(
+                        div()
+                            .id("status")
+                            .role(Role::Status)
+                            .text_sm()
+                            .ml_2()
+                            .aria_label(status.clone())
+                            .child(status)
+                            .test_support(),
+                    ),
+            )
+            .child(
+                div().id("board").flex_1().overflow_y_scroll().child(
+                    div()
+                        .relative()
+                        .w(px(board_w * UNIT + PAD * 2.0))
+                        .h(px(board_h * UNIT + PAD * 2.0))
+                        .children(keys),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .bg(rgb(BAR))
+                    .child(div().text_sm().child("Binding"))
+                    .child(
+                        Input::new(&self.binding)
+                            .id("binding")
+                            .w(px(360.))
+                            .aria_label("Binding"),
+                    ),
+            )
+    }
+}
+
+fn load_layout(keymap_path: &Path) -> Result<PhysicalLayout, String> {
+    if let Some(parent) = keymap_path.parent() {
+        let sibling = parent.join("info.json");
+        if sibling.is_file() {
+            let text = std::fs::read_to_string(&sibling).map_err(|error| error.to_string())?;
+            return PhysicalLayout::parse(&text).map_err(|error| error.to_string());
+        }
+    }
+    PhysicalLayout::parse(include_str!("../../../fixtures/adv360/info.json"))
+        .map_err(|error| error.to_string())
+}
+
+pub fn run(path: PathBuf) -> Result<(), String> {
+    let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    KeymapFile::parse(&text).map_err(|error| error.to_string())?;
+    load_layout(&path)?;
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1240.), px(760.)),
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("keyloom".into()),
+                appears_transparent: false,
+                traffic_light_position: None,
+            }),
+            ..Default::default()
+        };
+        let open_path = path.clone();
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| {
+                Editor::open(open_path.clone(), window, cx)
+                    .unwrap_or_else(|error| panic!("{error}"))
+            })
+        })
+        .expect("open window");
+    });
+    Ok(())
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use super::Editor;
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{
+        AppContext as _, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
+    };
+    use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[gpui_kit::test]
+    fn selecting_a_key_and_saving_changes_only_that_binding(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!(
+            "keyloom-e2e-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("adv360.keymap");
+        let original = include_str!("../../../fixtures/adv360/stock.keymap");
+        std::fs::write(&path, original).expect("keymap");
+        std::fs::write(
+            dir.join("info.json"),
+            include_str!("../../../fixtures/adv360/info.json"),
+        )
+        .expect("layout");
+
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-0", cx);
+            assert_eq!(
+                editor.read(cx).keymap.binding(0, 0),
+                Some("&kp EQUAL"),
+                "stored binding"
+            );
+            assert_eq!(editor.read(cx).field_text(cx), "&kp EQUAL");
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            let length = window
+                .find("binding")
+                .value()
+                .map_or(0, |value| value.chars().count());
+            for _ in 0..length {
+                window.press("backspace", cx);
+            }
+            window.input("&kp Q", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+        })
+        .expect("window");
+
+        let saved = std::fs::read_to_string(&path).expect("saved keymap");
+        let (start, end_before, end_after) = changed_ends(original, &saved);
+        assert!(original[..start].ends_with("&kp "));
+        assert_eq!(&original[start..end_before], "EQUAL");
+        assert_eq!(&saved[start..end_after], "Q");
+        assert_eq!(saved.len(), original.len() - "EQUAL".len() + 1);
+        assert!(saved.contains("#include <behaviors.dtsi>"));
+        assert!(saved.contains("#include \"macros.dtsi\""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn open_editor(
+        cx: &mut TestAppContext,
+        path: &Path,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Editor>) {
+        let path = path.to_path_buf();
+        cx.update(|cx| {
+            let bounds = Bounds {
+                origin: Point::default(),
+                size: size(px(1280.), px(800.)),
+            };
+            let (window, editor) = gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| Editor::open(path, window, cx).expect("open keymap")),
+            )
+            .expect("open test window");
+            (window, editor)
+        })
+    }
+
+    fn changed_ends(before: &str, after: &str) -> (usize, usize, usize) {
+        let mut start = 0;
+        for (left, right) in before.bytes().zip(after.bytes()) {
+            if left != right {
+                break;
+            }
+            start += 1;
+        }
+        let mut end_before = before.len();
+        let mut end_after = after.len();
+        while end_before > start
+            && end_after > start
+            && before.as_bytes()[end_before - 1] == after.as_bytes()[end_after - 1]
+        {
+            end_before -= 1;
+            end_after -= 1;
+        }
+        (start, end_before, end_after)
+    }
+
+    #[test]
+    fn changed_ends_ignores_a_shared_prefix_and_suffix() {
+        let (start, end_before, end_after) = changed_ends("aa OLD zz", "aa NEW zz");
+        assert_eq!(start, 3);
+        assert_eq!(&"aa OLD zz"[start..end_before], "OLD");
+        assert_eq!(&"aa NEW zz"[start..end_after], "NEW");
+    }
+}

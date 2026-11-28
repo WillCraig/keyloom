@@ -1,0 +1,325 @@
+---
+source: crates/keyloom-keymap/tests/model.rs
+expression: "model(\"adv360/mouse.keymap\")"
+---
+include #include <behaviors.dtsi>
+include #include <dt-bindings/zmk/keys.h>
+include #include <dt-bindings/zmk/bt.h>
+include #include <dt-bindings/zmk/rgb.h>
+include #include <dt-bindings/zmk/stp.h>
+include #include <dt-bindings/zmk/backlight.h>
+include #include <dt-bindings/zmk/pointing.h>
+include #include "macros.dtsi"
+include #include "version.dtsi"
+layer default_layer Base active 76
+&kp EQUAL
+&kp N1
+&kp N2
+&kp N3
+&kp N4
+&kp N5
+&tog 1
+&mo 3
+&kp N6
+&kp N7
+&kp N8
+&kp N9
+&kp N0
+&kp MINUS
+&kp TAB
+&kp Q
+&kp W
+&kp E
+&kp R
+&kp T
+&none
+&none
+&kp Y
+&kp U
+&kp I
+&kp O
+&kp P
+&kp BSLH
+&kp ESC
+&kp A
+&kp S
+&kp D
+&kp F
+&kp G
+&none
+&kp LCTRL
+&kp LALT
+&kp LGUI
+&kp RCTRL
+&none
+&kp H
+&kp J
+&kp K
+&kp L
+&kp SEMI
+&kp SQT
+&kp LSHFT
+&kp Z
+&kp X
+&kp C
+&kp V
+&kp B
+&kp HOME
+&kp PG_UP
+&kp N
+&kp M
+&kp COMMA
+&kp DOT
+&kp FSLH
+&kp RSHFT
+&mo 2
+&kp GRAVE
+&kp CAPS
+&kp LEFT
+&kp RIGHT
+&kp BSPC
+&kp DEL
+&kp END
+&kp PG_DN
+&kp ENTER
+&kp SPACE
+&kp UP
+&kp DOWN
+&kp LBKT
+&kp RBKT
+&mo 2
+layer keypad Kp active 76
+&kp EQUAL
+&kp N1
+&kp N2
+&kp N3
+&kp N4
+&kp N5
+&trans
+&mo 3
+&kp N6
+&kp KP_NUM
+&kp KP_EQUAL
+&kp KP_DIVIDE
+&kp KP_MULTIPLY
+&kp MINUS
+&kp TAB
+&kp Q
+&kp W
+&kp E
+&kp R
+&kp T
+&none
+&none
+&kp Y
+&kp KP_N7
+&kp KP_N8
+&kp KP_N9
+&kp KP_MINUS
+&kp BSLH
+&kp ESC
+&kp A
+&kp S
+&kp D
+&kp F
+&kp G
+&none
+&kp LCTRL
+&kp LALT
+&kp LGUI
+&kp RCTRL
+&none
+&kp H
+&kp KP_N4
+&kp KP_N5
+&kp KP_N6
+&kp KP_PLUS
+&kp SQT
+&kp LSHFT
+&kp Z
+&kp X
+&kp C
+&kp V
+&kp B
+&kp HOME
+&kp PG_UP
+&kp N
+&kp KP_N1
+&kp KP_N2
+&kp KP_N3
+&kp KP_ENTER
+&kp RSHFT
+&mo 2
+&kp GRAVE
+&kp CAPS
+&kp LEFT
+&kp RIGHT
+&kp BSPC
+&kp DEL
+&kp END
+&kp PG_DN
+&kp ENTER
+&kp KP_N0
+&kp UP
+&kp DOWN
+&kp KP_DOT
+&kp RBKT
+&mo 2
+layer fn Fn active 76
+&kp F1
+&kp F2
+&kp F3
+&kp F4
+&kp F5
+&kp F6
+&tog 1
+&mo 3
+&kp F7
+&kp F8
+&kp F9
+&kp F10
+&kp F11
+&kp F12
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&none
+&none
+&msc MOVE_X(-64)
+&trans
+&mmv MOVE_UP
+&msc MOVE_X(64)
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&none
+&trans
+&trans
+&trans
+&trans
+&none
+&mkp MB4
+&mmv MOVE_LEFT
+&mmv MOVE_DOWN
+&mmv MOVE_RIGHT
+&mkp MB5
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&mkp MCLK
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&trans
+&mkp RCLK
+&mkp LCLK
+&msc MOVE_Y(64)
+&msc MOVE_Y(-64)
+&trans
+&trans
+&trans
+layer mod Mod active 76
+&none
+&bt BT_SEL 0
+&bt BT_SEL 1
+&bt BT_SEL 2
+&bt BT_SEL 3
+&bt BT_SEL 4
+&none
+&trans
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&bootloader
+&bootloader
+&none
+&none
+&none
+&none
+&none
+&none
+&studio_unlock
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&bt BT_CLR
+&none
+&stp STP_BAT
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&macro_ver
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&none
+&bl BL_TOG
+&rgb_ug RGB_TOG
+&bl BL_INC
+&bl BL_DEC
+&none
+&none
+&none
+layer extra1 Red reserved 0
+layer extra2 Purple reserved 0
+layer extra3 Cyan reserved 0
+layer extra4 Yellow reserved 0
