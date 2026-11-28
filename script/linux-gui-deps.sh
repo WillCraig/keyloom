@@ -15,5 +15,7 @@ sudo apt-get install -y --no-install-recommends \
   mesa-vulkan-drivers \
   xvfb \
   xdotool \
+  x11-utils \
+  openbox \
   imagemagick \
   python3-pil
