@@ -177,6 +177,14 @@ impl KeymapFile {
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
         std::fs::write(path, self.source.as_bytes())
     }
+
+    /// Put `source` in place of these bytes when it parses.
+    /// A parse error leaves the current bytes in place.
+    pub(crate) fn restore(&mut self, source: &str) -> Result<(), ParseError> {
+        let parsed = Self::parse(source)?;
+        *self = parsed;
+        Ok(())
+    }
 }
 
 fn acceptable_binding(text: &str) -> bool {
