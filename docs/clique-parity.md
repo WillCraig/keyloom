@@ -24,7 +24,7 @@ This note is a plan, written from public pages. It does not reuse Kinesis wordin
 | Change one key | Pick a key, choose an action, try it, Apply, then Save onto the keyboard. Unsaved edits vanish when the cable comes out. One key at a time unless a setting skips Apply. | Pick a key, type a ZMK binding, Save. The file changes only in that span. | Search writes the binding. Save still splices one span, so comments and `#include` lines stay put. Say that in the window. |
 | Find an action | A menu you can browse or search. A symbol search wants the name, not the glyph. An OS filter hides keys; turning on two operating systems shows the intersection. | No search. The binding field wants `&kp EQUAL`. | One box matches the glyph (`=`), the ZMK name, and a sentence ("equals"). An OS note is text on the result, not a filter that hides keys. |
 | Know what the current key does | A marker in the menu shows where the current action lives. | The binding field shows the raw text and the keycap shows a short legend. | The search result and the keycap use the same plain name. The raw binding stays visible for people who want it. |
-| Undo | An undo control, plus a menu that restores the factory keymap and its macros. | No undo. | Undo and redo restore earlier file bytes. Restoring a stock file is a file you choose, not a silent wipe. |
+| Undo | An undo control, plus a menu that restores the factory keymap and its macros. | Undo and Redo restore earlier file bytes. Save writes the current bytes. | Restoring a stock file is a file you choose, not a silent wipe. |
 | Drive it from the keyboard | Mostly the pointer. The help page also mentions browser zoom when the window is too small. | After a click, typing replaces the raw binding. | Enter in the search box uses the top match. Previous and next walk the keys. |
 | Layers | Up to eight. Add, copy, erase, and delete a layer you added. The four stock layers stay. New layers are named for an LED color. You must give yourself a way on and off, or you get stuck. The board returns to the base layer at boot. | You can view the layers that are already in the file. | Add, copy, rename, and clear a layer by splicing the file. Warn when a layer has no way back. Do not invent a ninth layer the firmware will not boot. |
 | Move between layers | Hold, toggle, jump, and sticky, plus a transparent action so a key can fall through. | You can type those bindings. | Results named "Hold layer 2", "Toggle layer 1", "Go to the base layer", and "Same as the layer below". |
@@ -46,7 +46,7 @@ Build these in this order. Each one is a file-mode feature with an interaction t
 
 1. Searchable key picker with plain-language descriptions.
 2. First-run guide, hints, and tooltips.
-3. Undo and redo, and keyboard editing (Enter applies the top match, previous and next move the selection).
+3. Keyboard editing: previous and next move the selection. Undo and redo are in the window. Enter already applies the top search match.
 4. Errors that name the key and leave the file untouched.
 5. Layer add, copy, rename, and clear, with a warning when there is no way back.
 6. Modifier combos and hold or sticky behavior, written as one binding.

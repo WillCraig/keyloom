@@ -8,7 +8,10 @@ use gpui_kit::{
     Styled, Subscription, TestSupportExt as _, TitlebarOptions, Window, WindowBounds,
     WindowOptions, div, px, rgb, size,
 };
-use keyloom_keymap::{EditError, KeymapFile, PhysicalLayout, key_label, search_actions};
+use keyloom_keymap::{
+    EditError, EditHistory, HistoryStep, KeymapFile, ParseError, PhysicalLayout, key_label,
+    search_actions,
+};
 
 const UNIT: f32 = 50.0;
 const GAP: f32 = 5.0;
@@ -31,6 +34,7 @@ struct Pick {
 pub struct Editor {
     path: PathBuf,
     keymap: KeymapFile,
+    history: EditHistory,
     layout: PhysicalLayout,
     layer: usize,
     selected: Option<usize>,
@@ -67,6 +71,7 @@ impl Editor {
         let mut editor = Self {
             path,
             keymap,
+            history: EditHistory::new(),
             layout,
             layer: 0,
             selected: None,
@@ -100,6 +105,7 @@ impl Editor {
         let before = self.keymap.source().to_owned();
         match self.keymap.replace_binding(self.layer, index, &text) {
             Ok(()) => {
+                self.history.record(&before, self.keymap.source());
                 if self.keymap.source() != before {
                     self.status = "Edited".into();
                 }
@@ -189,6 +195,50 @@ impl Editor {
             return;
         };
         self.apply_binding(&binding, window, cx);
+    }
+
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.history.undo(&mut self.keymap);
+        self.finish_history(step, "Undone", "Nothing to undo", "Undo failed", window, cx);
+    }
+
+    fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.history.redo(&mut self.keymap);
+        self.finish_history(step, "Redone", "Nothing to redo", "Redo failed", window, cx);
+    }
+
+    fn finish_history(
+        &mut self,
+        step: Result<HistoryStep, ParseError>,
+        restored: &str,
+        end: &str,
+        failed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.status = match step {
+            Ok(HistoryStep::Restored) => {
+                self.refresh_binding(window, cx);
+                restored.into()
+            }
+            Ok(HistoryStep::End) => end.into(),
+            Err(error) => format!("{failed}: {error}").into(),
+        };
+        cx.notify();
+    }
+
+    fn refresh_binding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let text = self
+            .keymap
+            .binding(self.layer, index)
+            .unwrap_or("")
+            .to_owned();
+        self.binding.update(cx, |state, cx| {
+            state.set_value(SharedString::from(text), window, cx);
+        });
     }
 
     fn apply_binding(&mut self, binding: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -384,6 +434,18 @@ impl Render for Editor {
                     .child(div().text_sm().flex_shrink_0().child(path_label))
                     .children(layers)
                     .child(
+                        Button::new("undo")
+                            .label("Undo")
+                            .tooltip("Restore the previous keymap bytes")
+                            .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
+                    )
+                    .child(
+                        Button::new("redo")
+                            .label("Redo")
+                            .tooltip("Put the undone keymap bytes back")
+                            .on_click(cx.listener(|this, _, window, cx| this.redo(window, cx))),
+                    )
+                    .child(
                         Button::new("save")
                             .label("Save")
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
@@ -522,6 +584,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn temp_adv360(name: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!(
+            "keyloom-{name}-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("adv360.keymap");
+        let original = include_str!("../../../fixtures/adv360/stock.keymap").to_owned();
+        std::fs::write(&path, &original).expect("keymap");
+        std::fs::write(
+            dir.join("info.json"),
+            include_str!("../../../fixtures/adv360/info.json"),
+        )
+        .expect("layout");
+        (dir, path, original)
+    }
+
+    fn replace_binding(window: &mut gpui_kit::Window, text: &str, cx: &mut gpui_kit::App) {
+        let length = window
+            .find("binding")
+            .value()
+            .map_or(0, |value| value.chars().count());
+        for _ in 0..length {
+            window.press("backspace", cx);
+        }
+        window.input(text, cx);
+    }
+
     fn open_editor(
         cx: &mut TestAppContext,
         path: &Path,
@@ -605,6 +698,123 @@ mod tests {
         assert_eq!(&original[start..end_before], "EQUAL");
         assert_eq!(&saved[start..end_after], "Q");
         assert!(saved.contains("#include <behaviors.dtsi>"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn undo_after_save_writes_the_earlier_bytes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("undo-save");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("undo").label(), Some("Undo"));
+            assert_eq!(window.find("redo").label(), Some("Redo"));
+            window.click("key-0", cx);
+            window.click("find-key", cx);
+            window.input("q", cx);
+            assert_eq!(window.find("pick-0").label(), Some("Q"));
+            window.click("pick-0", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+            let edited = std::fs::read_to_string(&path).expect("edited keymap");
+            assert_ne!(edited, original);
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Undone"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            assert_eq!(
+                std::fs::read_to_string(&path).expect("keymap"),
+                edited,
+                "undo leaves the saved file alone"
+            );
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+        })
+        .expect("window");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("saved keymap"),
+            original
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn redo_reapplies_an_edit_until_a_new_one(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("redo");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-0", cx);
+            replace_binding(window, "&kp Q", cx);
+            window.click("key-1", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            assert_eq!(window.find("binding").value(), Some("&kp N1"));
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Undone"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(window.find("binding").value(), Some("&kp N1"));
+            window.click("redo", cx);
+            assert_eq!(window.find("status").label(), Some("Redone"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            window.click("undo", cx);
+            window.click("key-1", cx);
+            replace_binding(window, "&kp W", cx);
+            window.click("key-2", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 1), Some("&kp W"));
+            window.click("redo", cx);
+            assert_eq!(window.find("status").label(), Some("Nothing to redo"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 1), Some("&kp W"));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+        })
+        .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn undo_keeps_uncommitted_text_until_a_binding_is_stored(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("undo-field");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Nothing to undo"));
+            window.click("redo", cx);
+            assert_eq!(window.find("status").label(), Some("Nothing to redo"));
+            window.click("key-0", cx);
+            replace_binding(window, "&kp Q", cx);
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Nothing to undo"));
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            window.click("layer-1", cx);
+            assert_eq!(editor.read(cx).layer, 1);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Undone"));
+            assert_eq!(editor.read(cx).layer, 1);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+            window.click("redo", cx);
+            assert_eq!(window.find("status").label(), Some("Redone"));
+            assert_eq!(editor.read(cx).layer, 1);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            window.click("layer-0", cx);
+            window.click("key-0", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            replace_binding(window, "&kp W", cx);
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Undone"));
+            assert_eq!(editor.read(cx).layer, 0);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+        })
+        .expect("window");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
