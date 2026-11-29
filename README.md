@@ -49,4 +49,6 @@ This repository is public, so GitHub-hosted minutes are free. Required checks, a
 
 ## Credits
 
+What Clique does, and what keyloom still owes, is in `docs/clique-parity.md`.
+
 The keymap bytes are the file. tree-sitter-devicetree parses them. The Adv360 layout and stock keymap come from Kinesis `Adv360-Pro-ZMK` (MIT). The mouse keymap is from Will Craig's branch of that repo. The other fixtures are MIT ZMK examples. UI is GPUI Kit 0.11.0 (Apache-2.0). See `THIRD-PARTY.md`.
