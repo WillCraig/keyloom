@@ -1,0 +1,19 @@
+---
+source: crates/keyloom/tests/cli.rs
+expression: "stdout.replace(&dir.display().to_string(), \"DIR\")"
+---
+{
+  "ok": true,
+  "command": "diff",
+  "path": "DIR/board.keymap",
+  "against": "DIR/keymap.json",
+  "compared": true,
+  "differences": [
+    {
+      "layer": 0,
+      "key": 0,
+      "keymap": "&kp EQUAL",
+      "json": "&kp Q"
+    }
+  ]
+}

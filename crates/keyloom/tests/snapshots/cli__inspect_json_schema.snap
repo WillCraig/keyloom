@@ -1,0 +1,31 @@
+---
+source: crates/keyloom/tests/cli.rs
+expression: "redact(&stdout, &path)"
+---
+{
+  "ok": true,
+  "command": "inspect",
+  "path": "KEYMAP",
+  "layers": [
+    {
+      "index": 0,
+      "name": "default_layer",
+      "display_name": "Base",
+      "reserved": false,
+      "bindings": [
+        {
+          "index": 0,
+          "binding": "&kp EQUAL",
+          "label": "="
+        },
+        {
+          "index": 1,
+          "binding": "&kp N",
+          "label": ""
+        }
+      ]
+    }
+  ],
+  "layout_keys": null,
+  "layout_matches": null
+}

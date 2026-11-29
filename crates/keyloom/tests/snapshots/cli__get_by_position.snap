@@ -1,0 +1,13 @@
+---
+source: crates/keyloom/tests/cli.rs
+expression: "redact(&stdout, Path::new(path))"
+---
+{
+  "ok": true,
+  "command": "get",
+  "path": "KEYMAP",
+  "layer": 0,
+  "key": 0,
+  "binding": "&kp EQUAL",
+  "label": "="
+}

@@ -1,0 +1,17 @@
+---
+source: crates/keyloom/tests/cli.rs
+expression: "stdout.replace(&dir.display().to_string(), \"DIR\")"
+---
+{
+  "ok": true,
+  "command": "render",
+  "path": "DIR/board.keymap",
+  "out": "DIR/layout.png",
+  "format": "png",
+  "layers": 1,
+  "width": 372,
+  "height": 88,
+  "bytes": 98369,
+  "dry_run": false,
+  "wrote": true
+}
