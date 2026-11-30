@@ -22,6 +22,8 @@ pub enum EditError {
     Rejected,
     #[error("the edit did not parse back as the same binding")]
     Unstable,
+    #[error("that layer edit is not available")]
+    Unavailable,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]

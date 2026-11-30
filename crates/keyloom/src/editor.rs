@@ -9,8 +9,8 @@ use gpui_kit::{
     WindowBounds, WindowOptions, div, px, rgb, size,
 };
 use keyloom_keymap::{
-    EditError, EditHistory, HistoryStep, KeymapFile, ParseError, PhysicalLayout,
-    action_for_binding, key_label, search_actions,
+    BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, ParseError,
+    PhysicalLayout, action_for_binding, key_label, search_actions,
 };
 
 const UNIT: f32 = 50.0;
@@ -56,6 +56,7 @@ pub struct Editor {
     layer: usize,
     selected: Option<usize>,
     binding: Entity<InputState>,
+    layer_name: Entity<InputState>,
     search: Entity<InputState>,
     shown_query: Option<String>,
     matches: Vec<Pick>,
@@ -77,6 +78,16 @@ impl Editor {
         bind_board_keys(cx);
         let focus = cx.focus_handle().tab_stop(true);
         let binding = cx.new(|cx| InputState::new(window, cx).placeholder("Binding"));
+        let initial_name = keymap
+            .layers()
+            .first()
+            .and_then(|layer| layer.display_name())
+            .unwrap_or("")
+            .to_owned();
+        let layer_name = cx.new(|cx| InputState::new(window, cx).placeholder("Layer name"));
+        layer_name.update(cx, |state, cx| {
+            state.set_value(SharedString::from(initial_name), window, cx);
+        });
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("backspace, equals, layer"));
         let search_sub = cx.subscribe_in(
@@ -98,6 +109,7 @@ impl Editor {
             layer: 0,
             selected: None,
             binding,
+            layer_name,
             search,
             shown_query: None,
             matches: Vec::new(),
@@ -164,7 +176,7 @@ impl Editor {
                 }
                 true
             }
-            Err(error @ (EditError::Rejected | EditError::Unstable)) => {
+            Err(error @ (EditError::Rejected | EditError::Unstable | EditError::Unavailable)) => {
                 self.status = format!(
                     "{}: {error}. The file was not written.",
                     self.key_place(index)
@@ -250,13 +262,84 @@ impl Editor {
             .collect()
     }
 
-    fn select_layer(&mut self, layer: usize, cx: &mut Context<Self>) {
+    fn select_layer(&mut self, layer: usize, window: &mut Window, cx: &mut Context<Self>) {
         if !self.commit_field(cx) {
             cx.notify();
             return;
         }
         self.layer = layer;
         self.selected = None;
+        let name = self
+            .keymap
+            .layers()
+            .get(layer)
+            .and_then(|item| item.display_name())
+            .unwrap_or("")
+            .to_owned();
+        self.layer_name.update(cx, |state, cx| {
+            state.set_value(SharedString::from(name), window, cx);
+        });
+        cx.notify();
+    }
+
+    fn apply_fill(&mut self, source: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        let before = self.keymap.source().to_owned();
+        match self.keymap.fill_layer(self.layer, source) {
+            Ok(notice) => self.finish_layer(&before, notice.warning(), window, cx),
+            Err(error) => {
+                self.status = error.to_string().into();
+                cx.notify();
+            }
+        }
+    }
+
+    fn apply_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        let name = self.layer_name.read(cx).value().to_string();
+        let before = self.keymap.source().to_owned();
+        match self.keymap.rename_layer(self.layer, &name) {
+            Ok(()) => self.finish_layer(&before, None, window, cx),
+            Err(error) => {
+                self.status = error.to_string().into();
+                cx.notify();
+            }
+        }
+    }
+
+    fn apply_clear(&mut self, blank: BlankBinding, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        let before = self.keymap.source().to_owned();
+        match self.keymap.clear_layer(self.layer, blank) {
+            Ok(notice) => self.finish_layer(&before, notice.warning(), window, cx),
+            Err(error) => {
+                self.status = error.to_string().into();
+                cx.notify();
+            }
+        }
+    }
+
+    fn finish_layer(
+        &mut self,
+        before: &str,
+        warning: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.keymap.source() != before {
+            self.history.record(before, self.keymap.source());
+            self.status = warning.unwrap_or("Edited").into();
+        }
+        self.refresh_binding(window, cx);
         cx.notify();
     }
 
@@ -577,15 +660,78 @@ impl Editor {
                     .text_color(rgb(if active { INK_ON_ACCENT } else { INK }))
                     .text_sm()
                     .cursor_pointer()
+                    .aria_label(SharedString::from(name.clone()))
                     .child(name)
                     .test_support()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_layer(index, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_layer(index, window, cx);
                     }))
                     .into_any_element(),
             );
         }
         layers
+    }
+
+    fn layer_actions(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let layer = self.layer;
+        let empty = self.keymap.layers().get(layer).is_some_and(Layer::is_empty);
+        let mut actions = Vec::new();
+        if empty {
+            for (index, item) in self.keymap.layers().iter().enumerate() {
+                if index == layer || item.is_empty() {
+                    continue;
+                }
+                let name = item.display_name().unwrap_or(item.name()).to_owned();
+                actions.push(
+                    Button::new(SharedString::from(format!("fill-from-{index}")))
+                        .label(format!("Fill from {name}"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.apply_fill(index, window, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+        } else {
+            actions.push(
+                Button::new("clear-trans")
+                    .label("Clear to transparent")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.apply_clear(BlankBinding::Trans, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+            actions.push(
+                Button::new("clear-none")
+                    .label("Clear to none")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.apply_clear(BlankBinding::None, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        div()
+            .id("layer-actions")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .bg(rgb(BAR))
+            .child(
+                Input::new(&self.layer_name)
+                    .id("layer-name")
+                    .w(px(160.))
+                    .aria_label("Layer name"),
+            )
+            .child(
+                Button::new("layer-rename")
+                    .label("Rename")
+                    .on_click(cx.listener(|this, _, window, cx| this.apply_rename(window, cx))),
+            )
+            .children(actions)
+            .test_support()
+            .into_any_element()
     }
 }
 
@@ -596,6 +742,7 @@ impl Render for Editor {
         let keys = self.key_elements(cx);
         let layers = self.layer_elements(cx);
         let guide = self.guide_panel(cx);
+        let layer_actions = self.layer_actions(cx);
         let path_label = self
             .path
             .file_name()
@@ -650,6 +797,7 @@ impl Render for Editor {
                             .test_support(),
                     ),
             )
+            .child(layer_actions)
             .child(
                 div()
                     .id("board")
@@ -1166,6 +1314,83 @@ mod tests {
         assert_eq!(&saved[start..end_after], to);
         assert!(saved.contains("#include <behaviors.dtsi>"));
         assert!(saved.contains("#include \"macros.dtsi\""));
+    }
+
+    #[gpui_kit::test]
+    fn fill_rename_and_clear_undo_one_layer_at_a_time(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("layers");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("clear-trans").label(),
+                Some("Clear to transparent")
+            );
+            assert_eq!(window.find("clear-none").label(), Some("Clear to none"));
+            assert!(window.try_find("fill-from-0").is_none());
+            window.click("layer-4", cx);
+            assert!(window.try_find("clear-trans").is_none());
+            assert_eq!(window.find("fill-from-0").label(), Some("Fill from Base"));
+            assert_eq!(window.find("layer-name").value(), Some("Red"));
+            window.click("fill-from-0", cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some(
+                    "This layer cannot be reached from the base layer, and there is no path back."
+                )
+            );
+            assert!(!editor.read(cx).keymap.layers()[4].is_reserved());
+            window.click("save", cx);
+            let filled = std::fs::read_to_string(&path).expect("filled");
+            assert_ne!(filled, original);
+            assert!(filled.contains("#include <behaviors.dtsi>"));
+            assert!(filled.contains("#include \"macros.dtsi\""));
+            assert!(filled.contains("homerow_mods"));
+            window.click("key-0", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            window.click("layer-name", cx);
+            let length = window
+                .find("layer-name")
+                .value()
+                .map_or(0, |value| value.chars().count());
+            for _ in 0..length {
+                window.press("backspace", cx);
+            }
+            window.input("Nav", cx);
+            window.click("layer-rename", cx);
+            assert_eq!(window.find("status").label(), Some("Edited"));
+            assert_eq!(window.find("layer-4").label(), Some("Nav"));
+            window.click("save", cx);
+            let renamed = std::fs::read_to_string(&path).expect("renamed");
+            assert!(renamed.contains("homerow_mods"));
+            assert!(renamed.contains("\"Nav\""));
+            window.click("clear-trans", cx);
+            assert_eq!(window.find("binding").value(), Some("&trans"));
+            window.click("save", cx);
+            let cleared = std::fs::read_to_string(&path).expect("cleared");
+            assert!(cleared.contains("#include \"version.dtsi\""));
+            assert_eq!(editor.read(cx).keymap.binding(4, 0), Some("&trans"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Undone"));
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            assert_eq!(window.find("layer-4").label(), Some("Nav"));
+            window.click("undo", cx);
+            assert_eq!(window.find("layer-4").label(), Some("Red"));
+            assert_eq!(editor.read(cx).keymap.binding(4, 0), Some("&kp EQUAL"));
+            window.click("undo", cx);
+            window.click("key-0", cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some("No binding on this layer")
+            );
+            assert!(editor.read(cx).keymap.layers()[4].is_reserved());
+            window.click("save", cx);
+        })
+        .expect("window");
+        assert_eq!(std::fs::read_to_string(&path).expect("restored"), original);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[gpui_kit::test]
