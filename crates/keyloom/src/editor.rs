@@ -9,8 +9,9 @@ use gpui_kit::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, rgb, size,
 };
 use keyloom_keymap::{
-    BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, ParseError,
-    PhysicalLayout, action_for_binding, key_label, search_actions,
+    BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, ModifierOutcome,
+    ModifierSet, ModifierStyle, ParseError, PhysicalLayout, action_for_binding, key_label,
+    modifier_list, search_actions,
 };
 
 const UNIT: f32 = 50.0;
@@ -60,6 +61,7 @@ pub struct Editor {
     layout: PhysicalLayout,
     layer: usize,
     selected: Option<usize>,
+    mods: ModifierSet,
     binding: Entity<InputState>,
     layer_name: Entity<InputState>,
     search: Entity<InputState>,
@@ -118,6 +120,7 @@ impl Editor {
             layout,
             layer: 0,
             selected: None,
+            mods: ModifierSet::default(),
             binding,
             layer_name,
             search,
@@ -250,6 +253,7 @@ impl Editor {
             return;
         }
         self.selected = Some(index);
+        self.mods = ModifierSet::default();
         let text = self
             .keymap
             .binding(self.layer, index)
@@ -307,6 +311,7 @@ impl Editor {
         }
         self.layer = layer;
         self.selected = None;
+        self.mods = ModifierSet::default();
         let name = self
             .keymap
             .layers()
@@ -317,6 +322,42 @@ impl Editor {
         self.layer_name.update(cx, |state, cx| {
             state.set_value(SharedString::from(name), window, cx);
         });
+        cx.notify();
+    }
+
+    fn toggle_modifier(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.mods.toggle(index);
+        cx.notify();
+    }
+
+    fn apply_style(&mut self, style: ModifierStyle, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.selected else {
+            self.status = self.report("Select a key first");
+            cx.notify();
+            return;
+        };
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        let before = self.keymap.source().to_owned();
+        match self
+            .keymap
+            .apply_modifier(self.layer, index, self.mods, style)
+        {
+            Ok(ModifierOutcome::Wrote(note)) => {
+                self.history.record(&before, self.keymap.source());
+                self.status = self.report(note.unwrap_or("Edited"));
+                self.refresh_binding(window, cx);
+            }
+            Ok(ModifierOutcome::Kept(status)) => {
+                self.status = self.report(status);
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+            }
+        }
         cx.notify();
     }
 
@@ -641,6 +682,7 @@ impl Editor {
 
     fn finder(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let picks = self.pick_buttons(cx);
+        let modifiers = self.modifier_row(cx);
         div()
             .flex()
             .flex_col()
@@ -671,6 +713,7 @@ impl Editor {
                     ),
             )
             .child(div().flex().flex_row().flex_wrap().gap_2().children(picks))
+            .child(modifiers)
             .child(
                 div()
                     .flex()
@@ -730,6 +773,58 @@ impl Editor {
             );
         }
         buttons
+    }
+
+    fn modifier_row(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let mut buttons = Vec::new();
+        for (index, modifier) in modifier_list().iter().enumerate() {
+            let label = if self.mods.contains(index) {
+                format!("{} on", modifier.label)
+            } else {
+                modifier.label.to_owned()
+            };
+            let id = SharedString::from(format!("mod-{}", modifier.keycode.to_ascii_lowercase()));
+            buttons.push(
+                Button::new(id)
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_modifier(index, cx)))
+                    .into_any_element(),
+            );
+        }
+        buttons.push(
+            Button::new("style-tap")
+                .label("Tap")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.apply_style(ModifierStyle::Tap, window, cx);
+                }))
+                .into_any_element(),
+        );
+        buttons.push(
+            Button::new("style-sticky")
+                .label("Sticky")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.apply_style(ModifierStyle::Sticky, window, cx);
+                }))
+                .into_any_element(),
+        );
+        buttons.push(
+            Button::new("style-hold")
+                .label("Hold then tap")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.apply_style(ModifierStyle::HoldTap, window, cx);
+                }))
+                .into_any_element(),
+        );
+        div()
+            .id("modifier-row")
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .children(buttons)
+            .test_support()
+            .into_any_element()
     }
 
     fn layer_elements(&mut self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
@@ -1571,6 +1666,74 @@ mod tests {
         assert_eq!(&saved[start..end_after], to);
         assert!(saved.contains("#include <behaviors.dtsi>"));
         assert!(saved.contains("#include \"macros.dtsi\""));
+    }
+
+    #[gpui_kit::test]
+    fn modifier_row_writes_one_binding_and_undoes_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("modifiers");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-15", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            window.click("mod-lshft", cx);
+            assert_eq!(window.find("mod-lshft").label(), Some("Left Shift on"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 15), Some("&kp Q"));
+            window.click("style-tap", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp LS(Q)"));
+            let edited = with_disk("Edited");
+            assert_eq!(window.find("status").label(), Some(edited.as_str()));
+            window.click("save", cx);
+            let saved = std::fs::read_to_string(&path).expect("saved");
+            let (start, end_before, end_after) = changed_ends(&original, &saved);
+            assert!(saved[..start].contains("#include <dt-bindings/zmk/keys.h>"));
+            assert_eq!(&original[start..end_before], "Q");
+            assert_eq!(&saved[start..end_after], "LS(Q)");
+            window.click("undo", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            window.click("save", cx);
+            assert_eq!(std::fs::read_to_string(&path).expect("restored"), original);
+
+            window.click("mod-lctrl", cx);
+            window.click("style-sticky", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp LS(LC(Q))"));
+            let sticky = with_disk("Sticky is one modifier.");
+            assert_eq!(window.find("status").label(), Some(sticky.as_str()));
+            window.click("undo", cx);
+            window.click("style-hold", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp LS(LC(Q))"));
+            let hold = with_disk("Hold-then-tap is one modifier.");
+            assert_eq!(window.find("status").label(), Some(hold.as_str()));
+            window.click("undo", cx);
+            window.click("mod-lctrl", cx);
+            window.click("style-sticky", cx);
+            assert_eq!(window.find("binding").value(), Some("&sk LSHFT"));
+            window.click("undo", cx);
+            window.click("style-hold", cx);
+            assert_eq!(window.find("binding").value(), Some("&mt LSHFT Q"));
+            window.click("undo", cx);
+
+            window.click("style-tap", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp LS(Q)"));
+            window.click("mod-lshft", cx);
+            window.click("mod-lctrl", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 15), Some("&kp LS(Q)"));
+            window.click("style-tap", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp LC(Q)"));
+
+            window.click("key-6", cx);
+            assert_eq!(window.find("binding").value(), Some("&tog 1"));
+            window.click("mod-lshft", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 6), Some("&tog 1"));
+            window.click("style-tap", cx);
+            let raw = with_disk("The raw field is the editor for that binding.");
+            assert_eq!(window.find("status").label(), Some(raw.as_str()));
+            assert_eq!(editor.read(cx).keymap.binding(0, 6), Some("&tog 1"));
+            assert!(editor.read(cx).keymap.source().contains("homerow_mods"));
+        })
+        .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[gpui_kit::test]
