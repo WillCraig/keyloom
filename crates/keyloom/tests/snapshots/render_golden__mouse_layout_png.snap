@@ -1,0 +1,9 @@
+---
+source: crates/keyloom/tests/render_golden.rs
+expression: manifest
+---
+width=536
+height=1840
+svg_bytes=67848
+png_bytes=2960853
+png_fnv=1aee204d38c995cd

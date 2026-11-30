@@ -3940,6 +3940,7 @@ dependencies = [
  "gpui-kit",
  "insta",
  "keyloom-keymap",
+ "proptest",
  "serde_json",
 ]
 

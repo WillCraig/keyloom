@@ -23,17 +23,26 @@ The same binary answers file commands for scripts and agents. `keyloom inspect`,
 
 ## Tests
 
+The inner loop is one headless command. It does not open a window and it does not start Xvfb:
+
+```sh
+bash script/test.sh
+```
+
+That runs `cargo test --workspace --all-targets --features keyloom/test-support`. On GitHub Actions (`CI=true`) it adds `--profile ci`. Set `KEYLOOM_PROFILE=ci` or `KEYLOOM_PROFILE=dev` to force a profile. Pass extra cargo arguments after the script name, for example `bash script/test.sh search_enter`.
+
+Lint and coverage stay separate:
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --features keyloom/test-support -- -D warnings
-cargo nextest run --workspace --all-targets --features keyloom/test-support
 bash script/coverage.sh
 ```
 
-`keyloom-keymap` is the byte-stable parser. Its tests are unit cases, `proptest` splice round-trips, `insta` snapshots, and golden files under `fixtures/`. `keyloom` has GPUI tests that open a temp keymap, select a key, replace or search for a binding, undo, and save. `script/smoke.sh` launches the real binary under an X server and checks that the screenshot contains the keycaps.
+`keyloom-keymap` is the byte-stable parser. Its tests are unit cases, `proptest` splice round-trips on the stock and mouse fixtures, bounded fuzz (arbitrary bytes, mutated fixtures, and truncated prefixes), `insta` snapshots, and the files under `fixtures/`. `keyloom` drives the editor through GPUI's test platform: open a keymap, select a key, search, press Enter, undo, redo, and save, then checks the view and the saved bytes. The same command snapshots CLI JSON, golden SVG and PNG renders, and runs `set`, `diff`, and `validate` against the stock and mouse keymaps. `skills/keyloom/SKILL.md` is checked against `keyloom help` and those commands.
 
-The weekly fuzz workflow runs `cargo fuzz` against the parser for two minutes. It is not a pull-request check.
+`script/smoke.sh` is the one test that needs a display. It launches the real binary under Xvfb and checks that the screenshot contains the keycaps. The weekly fuzz workflow runs `cargo fuzz` against the parser for two minutes. It is not a pull-request check. How GPUI testing maps onto this suite is in `docs/headless-testing.md`. `AGENTS.md` is the loop for an agent changing the code.
 
 ## Branch protection
 
@@ -42,8 +51,8 @@ This repository is public, so GitHub-hosted minutes are free. Required checks, a
 | Check | What it runs |
 | --- | --- |
 | `ci / lint` | `cargo fmt --check`, clippy `--profile ci` `-D warnings` (pedantic, with the allows in `Cargo.toml`), `cargo deny`, `cargo machete`, `typos`, `actionlint` |
-| `ci / test (ubuntu-latest)` | `cargo nextest --cargo-profile ci` for the library and the GPUI interaction test |
-| `ci / test (macos-latest)` | the same nextest suite |
+| `ci / test (ubuntu-latest)` | `bash script/test.sh` on a GitHub-hosted runner, with no display. Linux libraries are installed so GPUI can link. Xvfb is not started |
+| `ci / test (macos-latest)` | the same headless suite, so the editor links and runs against AppKit |
 | `ci / coverage` | `cargo llvm-cov --profile ci` for the workspace. The job fails when `keyloom-keymap` line coverage drops below `coverage-floor.txt`. The first measurement was 85.99% (448 of 521 lines). The floor is 85, that percentage rounded down. The lcov file is uploaded. |
 | `ci / smoke` | `--profile ci` binary under Xvfb, screenshot artifact, keycap pixel check |
 
