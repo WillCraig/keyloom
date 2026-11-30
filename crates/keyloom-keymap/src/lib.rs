@@ -9,6 +9,7 @@ mod history;
 mod keymap;
 mod label;
 mod layout;
+mod quick;
 
 pub use catalog::{KeyAction, action_for_binding, search_actions};
 pub use error::{EditError, LayoutError, ParseError};
@@ -16,3 +17,7 @@ pub use history::{EditHistory, HistoryStep};
 pub use keymap::{Directive, DirectiveKind, KeymapFile, Layer};
 pub use label::key_label;
 pub use layout::{PhysicalKey, PhysicalLayout};
+pub use quick::{
+    LetterLayout, QuickEdit, QuickPreview, alt_gui_preview, function_preview,
+    function_row_available, letter_preview, transparent_preview,
+};
