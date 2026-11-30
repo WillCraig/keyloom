@@ -84,13 +84,41 @@ impl Editor {
         };
         editor.sync_search(cx);
         if !editor.keymap.matches_layout_len(editor.layout.len()) {
-            editor.status = format!(
-                "Layout has {} keys and a layer does not",
-                editor.layout.len()
-            )
-            .into();
+            editor.status = editor.layout_mismatch().into();
         }
         Ok(editor)
+    }
+
+    fn key_place(&self, index: usize) -> String {
+        let name = self
+            .keymap
+            .layers()
+            .get(self.layer)
+            .map_or("This layer", |layer| {
+                layer.display_name().unwrap_or_else(|| layer.name())
+            });
+        format!("{name} key {index}")
+    }
+
+    fn layout_mismatch(&self) -> String {
+        let expected = self.layout.len();
+        let mut wrong = Vec::new();
+        for layer in self.keymap.layers() {
+            if layer.is_empty() || layer.len() == expected {
+                continue;
+            }
+            let name = layer.display_name().unwrap_or_else(|| layer.name());
+            wrong.push(format!(
+                "{name} has {} {}",
+                layer.len(),
+                keys_word(layer.len())
+            ));
+        }
+        format!(
+            "{}. The layout has {expected} {}. The file was not written.",
+            wrong.join(", "),
+            keys_word(expected)
+        )
     }
 
     fn field_text(&self, cx: &App) -> String {
@@ -112,7 +140,11 @@ impl Editor {
                 true
             }
             Err(error @ (EditError::Rejected | EditError::Unstable)) => {
-                self.status = error.to_string().into();
+                self.status = format!(
+                    "{}: {error}. The file was not written.",
+                    self.key_place(index)
+                )
+                .into();
                 false
             }
             Err(EditError::OutOfRange) => true,
@@ -160,7 +192,12 @@ impl Editor {
         }
         self.status = match self.keymap.write(&self.path) {
             Ok(()) => "Saved".into(),
-            Err(error) => format!("Save failed: {error}").into(),
+            Err(error) => {
+                let place = self
+                    .selected
+                    .map_or_default(|index| format!("{}: ", self.key_place(index)));
+                format!("{place}Save failed: {error}. The file was not written.").into()
+            }
         };
         cx.notify();
     }
@@ -498,6 +535,10 @@ impl Render for Editor {
             )
             .child(self.finder(cx))
     }
+}
+
+fn keys_word(count: usize) -> &'static str {
+    if count == 1 { "key" } else { "keys" }
 }
 
 fn load_layout(keymap_path: &Path) -> Result<PhysicalLayout, String> {
@@ -931,6 +972,133 @@ mod tests {
         assert_eq!(&saved[start..end_after], to);
         assert!(saved.contains("#include <behaviors.dtsi>"));
         assert!(saved.contains("#include \"macros.dtsi\""));
+    }
+
+    #[gpui_kit::test]
+    fn a_rejected_binding_names_the_key_and_leaves_the_file(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("reject");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-0", cx);
+            replace_binding(window, "nope;", cx);
+            window.click("save", cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some(
+                    "Base key 0: a binding must be a behavior or a macro call, with no < > ; or newline. The file was not written."
+                )
+            );
+            window.click("key-1", cx);
+            assert_eq!(editor.read(cx).layer, 0);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(window.find("binding").value(), Some("nope;"));
+            window.click("layer-1", cx);
+            assert_eq!(editor.read(cx).layer, 0);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+
+            replace_binding(window, "&kp A &kp B", cx);
+            window.click("key-1", cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some(
+                    "Base key 0: the edit did not parse back as the same binding. The file was not written."
+                )
+            );
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+
+            replace_binding(window, "&kp Q", cx);
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+        })
+        .expect("window");
+        let saved = std::fs::read_to_string(&path).expect("saved keymap");
+        assert_binding_splice(&original, &saved, "EQUAL", "Q");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_save_names_the_key_and_leaves_the_file(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("save-fail");
+        let (handle, editor) = open_editor(cx, &path);
+        let mut mode = std::fs::metadata(&path).expect("meta").permissions();
+        mode.set_readonly(true);
+        std::fs::set_permissions(&path, mode).expect("readonly");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-0", cx);
+            window.click("save", cx);
+            let status = window.find("status").label().unwrap_or_default().to_owned();
+            assert!(status.starts_with("Base key 0: Save failed:"), "{status}");
+            assert!(status.ends_with("The file was not written."), "{status}");
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+        })
+        .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn a_length_mismatch_names_each_wrong_layer(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!(
+            "keyloom-mismatch-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("short.keymap");
+        let original = r#"
+/ {
+    keymap {
+        compatible = "zmk,keymap";
+        default_layer {
+            display-name = "Base";
+            bindings = < &kp A &kp B >;
+        };
+        fn_layer {
+            display-name = "Fn";
+            bindings = < &kp C >;
+        };
+        extra1 {
+            display-name = "Red";
+            status = "reserved";
+        };
+    };
+};
+"#;
+        std::fs::write(&path, original).expect("keymap");
+        std::fs::write(
+            dir.join("info.json"),
+            include_str!("../../../fixtures/adv360/info.json"),
+        )
+        .expect("layout");
+        let (handle, _editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some(
+                    "Base has 2 keys, Fn has 1 key. The layout has 76 keys. The file was not written."
+                )
+            );
+            assert!(!window
+                .find("status")
+                .label()
+                .unwrap_or_default()
+                .contains("Red"));
+        })
+        .expect("window");
+        assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[gpui_kit::test]
