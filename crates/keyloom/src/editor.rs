@@ -24,6 +24,13 @@ const KEY_CHOSEN: u32 = 0x003d_3424;
 const ACCENT: u32 = 0x00e2_a14a;
 const INK: u32 = 0x00f4_f0e6;
 const INK_ON_ACCENT: u32 = 0x001a_140c;
+const HINT: &str = "Type a plain name. Save changes only the selected key.";
+const GUIDE_STEPS: [&str; 4] = [
+    "Open a keymap.",
+    "Click a key.",
+    "Type a plain name such as equals, then press Enter.",
+    "Save.",
+];
 
 struct Pick {
     binding: String,
@@ -43,6 +50,7 @@ pub struct Editor {
     shown_query: Option<String>,
     matches: Vec<Pick>,
     status: SharedString,
+    show_guide: bool,
     _search_sub: Subscription,
 }
 
@@ -68,6 +76,7 @@ impl Editor {
                 InputEvent::PressEnter { .. } => this.apply_first(window, cx),
             },
         );
+        let show_guide = !guide_is_dismissed(&path);
         let mut editor = Self {
             path,
             keymap,
@@ -80,6 +89,7 @@ impl Editor {
             shown_query: None,
             matches: Vec::new(),
             status: "Open".into(),
+            show_guide,
             _search_sub: search_sub,
         };
         editor.sync_search(cx);
@@ -257,8 +267,56 @@ impl Editor {
         cx.notify();
     }
 
+    fn dismiss_guide(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = guide_flag_path(&self.path) else {
+            self.status = "Could not save the guide flag".into();
+            cx.notify();
+            return;
+        };
+        match std::fs::write(&path, "dismissed\n") {
+            Ok(()) => self.show_guide = false,
+            Err(error) => {
+                self.status = format!("Could not save the guide flag: {error}").into();
+            }
+        }
+        cx.notify();
+    }
+
     fn aligned(&self) -> bool {
         self.keymap.matches_layout_len(self.layout.len())
+    }
+
+    fn guide_panel(&mut self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        if !self.show_guide {
+            return None;
+        }
+        let steps = GUIDE_STEPS.iter().enumerate().map(|(index, step)| {
+            div()
+                .id(SharedString::from(format!("guide-step-{}", index + 1)))
+                .text_sm()
+                .aria_label(SharedString::from(*step))
+                .child(*step)
+                .test_support()
+                .into_any_element()
+        });
+        Some(
+            div()
+                .id("guide")
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_4()
+                .py_2()
+                .bg(rgb(BAR))
+                .children(steps)
+                .child(
+                    Button::new("guide-dismiss")
+                        .label("Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_guide(cx))),
+                )
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     fn key_elements(&mut self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
@@ -334,7 +392,8 @@ impl Editor {
                         div()
                             .id("hint")
                             .text_sm()
-                            .child("Type a plain name. Save changes only the selected key.")
+                            .aria_label(HINT)
+                            .child(HINT)
                             .test_support(),
                     ),
             )
@@ -408,6 +467,7 @@ impl Render for Editor {
         let (board_w, board_h) = self.layout.extent();
         let keys = self.key_elements(cx);
         let layers = self.layer_elements(cx);
+        let guide = self.guide_panel(cx);
         let path_label = self
             .path
             .file_name()
@@ -422,6 +482,7 @@ impl Render for Editor {
             .flex_col()
             .bg(rgb(CANVAS))
             .text_color(rgb(INK))
+            .children(guide)
             .child(
                 div()
                     .flex()
@@ -472,6 +533,17 @@ impl Render for Editor {
             )
             .child(self.finder(cx))
     }
+}
+
+fn guide_flag_path(keymap: &Path) -> Option<PathBuf> {
+    let name = keymap.file_name()?.to_string_lossy();
+    let mut flag = keymap.to_path_buf();
+    flag.set_file_name(format!(".{name}.keyloom-guide"));
+    Some(flag)
+}
+
+fn guide_is_dismissed(keymap: &Path) -> bool {
+    guide_flag_path(keymap).is_some_and(|path| path.is_file())
 }
 
 fn load_layout(keymap_path: &Path) -> Result<PhysicalLayout, String> {
@@ -913,5 +985,75 @@ mod tests {
         assert_eq!(start, 3);
         assert_eq!(&"aa OLD zz"[start..end_before], "OLD");
         assert_eq!(&"aa NEW zz"[start..end_after], "NEW");
+    }
+
+    #[gpui_kit::test]
+    fn guide_shows_four_steps_and_dismiss_leaves_the_keymap(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("guide");
+        let (handle, _editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_open_board(window);
+            let steps = [
+                window.find("guide-step-1").label().map(str::to_owned),
+                window.find("guide-step-2").label().map(str::to_owned),
+                window.find("guide-step-3").label().map(str::to_owned),
+                window.find("guide-step-4").label().map(str::to_owned),
+            ];
+            assert!(window.try_find("guide-step-5").is_none());
+            let text = steps
+                .iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                text.len() < 240,
+                "the guide is four steps, not a manual: {text}"
+            );
+            assert!(
+                !text.to_lowercase().contains("usb"),
+                "the guide does not mention USB: {text}"
+            );
+            assert_eq!(
+                steps,
+                [
+                    Some("Open a keymap.".to_owned()),
+                    Some("Click a key.".to_owned()),
+                    Some("Type a plain name such as equals, then press Enter.".to_owned()),
+                    Some("Save.".to_owned()),
+                ]
+            );
+            assert_eq!(
+                window.find("hint").label(),
+                Some("Type a plain name. Save changes only the selected key.")
+            );
+            window.click("guide-dismiss", cx);
+            assert!(window.try_find("guide").is_none());
+            assert!(window.try_find("guide-step-1").is_none());
+            assert!(window.find("hint").visible());
+        })
+        .expect("window");
+
+        let saved = std::fs::read_to_string(&path).expect("keymap");
+        assert_eq!(saved, original, "dismiss does not change keymap bytes");
+        let flag = dir.join(".adv360.keymap.keyloom-guide");
+        assert!(flag.is_file(), "dismiss writes a flag outside the keymap");
+        assert_ne!(flag, path);
+
+        let (handle, _editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("guide").is_none(),
+                "the next launch stays quiet"
+            );
+            assert!(window.find("hint").visible());
+            assert_eq!(window.find("status").label(), Some("Open"));
+        })
+        .expect("second window");
+        assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
