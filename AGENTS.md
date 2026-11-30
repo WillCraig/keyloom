@@ -1,6 +1,6 @@
 # Agents
 
-Keyloom is a ZMK `.keymap` editor. The bytes of the file are the source of truth. The window and the CLI share `crates/keyloom-keymap`. A path with no subcommand opens the window and waits for a display. Agents editing a keymap use `skills/keyloom/SKILL.md` and stay on the file commands.
+Keyloom is a ZMK `.keymap` editor. The bytes of the file are the source of truth. The window and the CLI share `crates/keyloom-keymap`. Bare `keyloom` opens the window and asks for a keymap path. A path with no subcommand opens that file. Both wait for a display. Agents pass a subcommand and use `skills/keyloom/SKILL.md`.
 
 ## Inner loop
 

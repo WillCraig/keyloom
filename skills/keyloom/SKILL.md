@@ -7,7 +7,7 @@ description: Inspect and edit a ZMK .keymap file from the command line. Use when
 
 Keyloom edits a ZMK `.keymap` file. The bytes of that file are the source of truth. `set` replaces one binding span and leaves every other byte alone, including comments and `#include` lines.
 
-Use the commands below. Do not open the window from an agent session. A bare path starts the desktop app and waits for a display.
+Use the commands below. Do not open the window from an agent session. Bare `keyloom` opens the window and asks for a keymap path. A bare path opens that file. An agent passes a subcommand. Both wait for a display.
 
 ## Safety
 

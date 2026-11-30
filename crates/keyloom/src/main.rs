@@ -7,6 +7,12 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        keyloom::Launch::Ask => {
+            if let Err(error) = keyloom::run_ask() {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
         keyloom::Launch::Finished {
             code,
             stdout,
