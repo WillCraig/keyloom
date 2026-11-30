@@ -22,7 +22,7 @@ fn args(parts: &[&str]) -> Vec<String> {
 
 fn run(parts: &[&str]) -> (i32, String, String) {
     match launch(&args(parts)) {
-        Launch::Gui(_) => panic!("expected a file command"),
+        Launch::Ask | Launch::Gui(_) => panic!("expected a file command"),
         Launch::Finished {
             code,
             stdout,
@@ -102,10 +102,15 @@ fn help_and_usage_have_stable_exit_codes() {
     assert!(stdout.contains("\"command\": \"help\""));
     assert_eq!(stderr, "");
 
-    let (code, stdout, stderr) = run(&[]);
-    assert_eq!(code, 2);
-    assert_eq!(stdout, "");
-    assert!(stderr.contains("usage:"));
+    match launch(&args(&[])) {
+        Launch::Ask => {}
+        Launch::Gui(path) => panic!("bare keyloom opened {}", path.display()),
+        Launch::Finished {
+            code,
+            stdout,
+            stderr,
+        } => panic!("bare keyloom exited {code}\n{stdout}\n{stderr}"),
+    }
 
     let (code, stdout, _) = run(&["--json"]);
     assert_eq!(code, 2);
@@ -122,6 +127,7 @@ fn a_keymap_path_opens_the_window_command() {
     let path = write_tiny(&dir);
     match launch(&args(&[path.to_str().expect("utf8")])) {
         Launch::Gui(got) => assert_eq!(got, path),
+        Launch::Ask => panic!("a keymap path asked for a path"),
         Launch::Finished { stdout, stderr, .. } => {
             panic!("gui became a command\n{stdout}\n{stderr}")
         }
