@@ -13,9 +13,9 @@ script/linux-gui-deps.sh
 cargo run -p keyloom -- path/to/file.keymap
 ```
 
-Put `info.json` next to the keymap. If it is absent, keyloom uses the bundled Adv360 layout. The window title is `keyloom`. Undo and Redo put an earlier copy of the keymap back. Save writes that copy. An edit still changes one binding span.
+Put `info.json` next to the keymap. If it is absent, keyloom draws the bundled Adv360 layout and the status says so. A matching key count is not a confirmed board. The window title is `keyloom`. Undo and Redo put an earlier copy of the keymap back. Save writes that copy. An edit still changes one binding span. Zoom scales the board. Closing asks before discarding bytes that differ from the file on disk.
 
-The same binary answers file commands for scripts and agents. `keyloom inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` share the keymap crate with the window. `set` splices one binding. `--dry-run` prints the result and does not write. `--json` prints one JSON document. Exit 0 is success, 1 is a keymap or file error, and 2 is a bad command line. `skills/keyloom/SKILL.md` is the agent skill. A path with no subcommand still opens the window.
+The same binary answers file commands for scripts and agents. `keyloom inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` share the keymap crate with the window. `set` splices one binding. `--dry-run` prints the result and does not write. `--json` prints one JSON document. Exit 0 is success, 1 is a keymap or file error, and 2 is a bad command line. `skills/keyloom/SKILL.md` is the agent skill. Bare `keyloom` opens the window and asks for a path. A path with no subcommand opens that file. `keyloom --json` with no command exits 2.
 
 ![Adv360 keymap open in keyloom](docs/open.png)
 

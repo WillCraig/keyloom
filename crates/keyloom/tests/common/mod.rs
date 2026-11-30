@@ -49,7 +49,7 @@ pub fn run(parts: &[&str]) -> (i32, String, String) {
         .map(|part| (*part).to_owned())
         .collect::<Vec<_>>();
     match launch(&args) {
-        Launch::Gui(_) => panic!("expected a file command: {parts:?}"),
+        Launch::Ask | Launch::Gui(_) => panic!("expected a file command: {parts:?}"),
         Launch::Finished {
             code,
             stdout,

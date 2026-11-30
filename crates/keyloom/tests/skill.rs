@@ -21,6 +21,8 @@ fn the_skill_lists_the_headless_commands() {
         assert!(skill.contains(line), "skill is missing {line}");
     }
     assert!(skill.contains("Do not open the window"));
+    assert!(skill.contains("Bare `keyloom` opens the window"));
+    assert!(skill.contains("An agent passes a subcommand"));
     assert!(skill.contains("studio"));
 
     let (code, stdout, stderr) = common::run(&["help"]);

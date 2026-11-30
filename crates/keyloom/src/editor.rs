@@ -5,12 +5,13 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, ParentElement, Point,
-    Render, Role, SharedString, Styled, Subscription, TestSupportExt as _, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, px, rgb, size,
+    PromptLevel, Render, Role, SharedString, Styled, Subscription, TestSupportExt as _,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, rgb, size,
 };
 use keyloom_keymap::{
-    EditError, EditHistory, HistoryStep, KeymapFile, ModifierOutcome, ModifierSet, ModifierStyle,
-    ParseError, PhysicalLayout, action_for_binding, key_label, modifier_list, search_actions,
+    BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, ModifierOutcome,
+    ModifierSet, ModifierStyle, ParseError, PhysicalLayout, action_for_binding, key_label,
+    modifier_list, search_actions,
 };
 
 const UNIT: f32 = 50.0;
@@ -24,6 +25,18 @@ const KEY_CHOSEN: u32 = 0x003d_3424;
 const ACCENT: u32 = 0x00e2_a14a;
 const INK: u32 = 0x00f4_f0e6;
 const INK_ON_ACCENT: u32 = 0x001a_140c;
+const HINT: &str = "Type a plain name. Save changes only the selected key.";
+const GUIDE_STEPS: [&str; 4] = [
+    "Open a keymap.",
+    "Click a key.",
+    "Type a plain name such as equals, then press Enter.",
+    "Save.",
+];
+const DISK_UNCHANGED: &str = "The file on disk is unchanged.";
+const BUNDLED_LAYOUT: &str = "The bundled Advantage360 layout is in use.";
+const ZOOM_MIN: f32 = 0.5;
+const ZOOM_MAX: f32 = 2.5;
+const ZOOM_STEP: f32 = 1.25;
 
 /// Left and Right move between keys. Undo and Redo use the platform chords.
 /// The context is the board, not an ancestor of Find or Binding, so those
@@ -50,11 +63,17 @@ pub struct Editor {
     selected: Option<usize>,
     mods: ModifierSet,
     binding: Entity<InputState>,
+    layer_name: Entity<InputState>,
     search: Entity<InputState>,
     shown_query: Option<String>,
     matches: Vec<Pick>,
     status: SharedString,
+    show_guide: bool,
     focus: FocusHandle,
+    /// Bytes last loaded or last saved. The window can differ from this again.
+    disk: String,
+    bundled: bool,
+    scale: f32,
     _search_sub: Subscription,
 }
 
@@ -66,10 +85,21 @@ impl Editor {
     ) -> Result<Self, String> {
         let keymap_text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         let keymap = KeymapFile::parse(&keymap_text).map_err(|error| error.to_string())?;
-        let layout = load_layout(&path)?;
+        let (layout, bundled) = load_layout(&path)?;
         bind_board_keys(cx);
         let focus = cx.focus_handle().tab_stop(true);
+        let disk = keymap.source().to_owned();
         let binding = cx.new(|cx| InputState::new(window, cx).placeholder("Binding"));
+        let initial_name = keymap
+            .layers()
+            .first()
+            .and_then(|layer| layer.display_name())
+            .unwrap_or("")
+            .to_owned();
+        let layer_name = cx.new(|cx| InputState::new(window, cx).placeholder("Layer name"));
+        layer_name.update(cx, |state, cx| {
+            state.set_value(SharedString::from(initial_name), window, cx);
+        });
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("backspace, equals, layer"));
         let search_sub = cx.subscribe_in(
@@ -82,6 +112,7 @@ impl Editor {
                 InputEvent::PressEnter { .. } => this.apply_first(window, cx),
             },
         );
+        let show_guide = !guide_is_dismissed(&path);
         let mut editor = Self {
             path,
             keymap,
@@ -91,18 +122,25 @@ impl Editor {
             selected: None,
             mods: ModifierSet::default(),
             binding,
+            layer_name,
             search,
             shown_query: None,
             matches: Vec::new(),
             status: "Open".into(),
+            show_guide,
             focus,
+            disk,
+            bundled,
+            scale: 1.0,
             _search_sub: search_sub,
         };
         editor.sync_search(cx);
         editor.focus.focus(window, cx);
-        if !editor.keymap.matches_layout_len(editor.layout.len()) {
-            editor.status = editor.layout_mismatch().into();
-        }
+        editor.status = editor.opening_status().into();
+        let view = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_window, cx| {
+            view.update_in(cx, Editor::request_close).unwrap_or(true)
+        });
         Ok(editor)
     }
 
@@ -138,6 +176,30 @@ impl Editor {
         )
     }
 
+    fn opening_status(&self) -> String {
+        let mismatch = if self.keymap.matches_layout_len(self.layout.len()) {
+            None
+        } else {
+            Some(self.layout_mismatch())
+        };
+        match (self.bundled, mismatch) {
+            (false, None) => "Open".to_owned(),
+            (false, Some(mismatch)) => mismatch,
+            (true, None) => BUNDLED_LAYOUT.to_owned(),
+            (true, Some(mismatch)) => format!("{BUNDLED_LAYOUT} {mismatch}"),
+        }
+    }
+
+    /// When the window bytes differ from the last load or save, say the file
+    /// on disk was not written.
+    fn report(&self, message: &str) -> SharedString {
+        if self.keymap.source() == self.disk {
+            message.to_owned().into()
+        } else {
+            format!("{message}. {DISK_UNCHANGED}").into()
+        }
+    }
+
     fn field_text(&self, cx: &App) -> String {
         self.binding.read(cx).value().to_string()
     }
@@ -152,16 +214,15 @@ impl Editor {
             Ok(()) => {
                 self.history.record(&before, self.keymap.source());
                 if self.keymap.source() != before {
-                    self.status = "Edited".into();
+                    self.status = self.report("Edited");
                 }
                 true
             }
-            Err(error @ (EditError::Rejected | EditError::Unstable)) => {
-                self.status = format!(
+            Err(error @ (EditError::Rejected | EditError::Unstable | EditError::Unavailable)) => {
+                self.status = self.report(&format!(
                     "{}: {error}. The file was not written.",
                     self.key_place(index)
-                )
-                .into();
+                ));
                 false
             }
             Err(EditError::OutOfRange) => true,
@@ -182,7 +243,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.keymap.binding(self.layer, index).is_none() {
-            self.status = "No binding on this layer".into();
+            self.status = self.report("No binding on this layer");
             cx.notify();
             return;
         }
@@ -230,7 +291,7 @@ impl Editor {
     fn move_selection(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = neighbor(&self.binding_indexes(), self.selected, forward) else {
             self.selected = None;
-            self.status = "No binding on this layer".into();
+            self.status = self.report("No binding on this layer");
             cx.notify();
             return;
         };
@@ -243,7 +304,7 @@ impl Editor {
             .collect()
     }
 
-    fn select_layer(&mut self, layer: usize, cx: &mut Context<Self>) {
+    fn select_layer(&mut self, layer: usize, window: &mut Window, cx: &mut Context<Self>) {
         if !self.commit_field(cx) {
             cx.notify();
             return;
@@ -251,6 +312,16 @@ impl Editor {
         self.layer = layer;
         self.selected = None;
         self.mods = ModifierSet::default();
+        let name = self
+            .keymap
+            .layers()
+            .get(layer)
+            .and_then(|item| item.display_name())
+            .unwrap_or("")
+            .to_owned();
+        self.layer_name.update(cx, |state, cx| {
+            state.set_value(SharedString::from(name), window, cx);
+        });
         cx.notify();
     }
 
@@ -261,7 +332,7 @@ impl Editor {
 
     fn apply_style(&mut self, style: ModifierStyle, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.selected else {
-            self.status = "Select a key first".into();
+            self.status = self.report("Select a key first");
             cx.notify();
             return;
         };
@@ -276,16 +347,81 @@ impl Editor {
         {
             Ok(ModifierOutcome::Wrote(note)) => {
                 self.history.record(&before, self.keymap.source());
-                self.status = note.unwrap_or("Edited").into();
+                self.status = self.report(note.unwrap_or("Edited"));
                 self.refresh_binding(window, cx);
             }
             Ok(ModifierOutcome::Kept(status)) => {
-                self.status = status.into();
+                self.status = self.report(status);
             }
             Err(error) => {
-                self.status = error.to_string().into();
+                let message = error.to_string();
+                self.status = self.report(&message);
             }
         }
+        cx.notify();
+    }
+
+    fn apply_fill(&mut self, source: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        let before = self.keymap.source().to_owned();
+        match self.keymap.fill_layer(self.layer, source) {
+            Ok(notice) => self.finish_layer(&before, notice.warning(), window, cx),
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn apply_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        let name = self.layer_name.read(cx).value().to_string();
+        let before = self.keymap.source().to_owned();
+        match self.keymap.rename_layer(self.layer, &name) {
+            Ok(()) => self.finish_layer(&before, None, window, cx),
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn apply_clear(&mut self, blank: BlankBinding, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        let before = self.keymap.source().to_owned();
+        match self.keymap.clear_layer(self.layer, blank) {
+            Ok(notice) => self.finish_layer(&before, notice.warning(), window, cx),
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn finish_layer(
+        &mut self,
+        before: &str,
+        warning: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.keymap.source() != before {
+            self.history.record(before, self.keymap.source());
+            self.status = self.report(warning.unwrap_or("Edited"));
+        }
+        self.refresh_binding(window, cx);
         cx.notify();
     }
 
@@ -294,16 +430,61 @@ impl Editor {
             cx.notify();
             return;
         }
-        self.status = match self.keymap.write(&self.path) {
-            Ok(()) => "Saved".into(),
+        match self.keymap.write(&self.path) {
+            Ok(()) => {
+                self.disk = self.keymap.source().to_owned();
+                self.status = "Saved".into();
+            }
             Err(error) => {
                 let place = self
                     .selected
                     .map_or_default(|index| format!("{}: ", self.key_place(index)));
-                format!("{place}Save failed: {error}. The file was not written.").into()
+                self.status = self.report(&format!(
+                    "{place}Save failed: {error}. The file was not written."
+                ));
             }
-        };
+        }
         cx.notify();
+    }
+
+    fn zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
+        self.scale = (self.scale * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        cx.notify();
+    }
+
+    fn differs_from_disk(&self, cx: &App) -> bool {
+        if self.keymap.source() != self.disk {
+            return true;
+        }
+        let Some(index) = self.selected else {
+            return false;
+        };
+        let field = self.field_text(cx);
+        let field = field.trim();
+        self.keymap.binding(self.layer, index) != Some(field)
+    }
+
+    /// Close immediately when the window matches disk. Otherwise ask, and
+    /// leave the file alone either way.
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.differs_from_disk(cx) {
+            window.remove_window();
+            return true;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Discard unsaved keymap bytes?",
+            Some(DISK_UNCHANGED),
+            &["Discard", "Keep open"],
+            cx,
+        );
+        cx.spawn_in(window, async move |_this, cx| {
+            if answer.await == Ok(0) {
+                cx.update(|window, _| window.remove_window()).ok();
+            }
+        })
+        .detach();
+        false
     }
 
     fn sync_search(&mut self, cx: &App) {
@@ -324,7 +505,7 @@ impl Editor {
 
     fn apply_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(binding) = self.matches.first().map(|pick| pick.binding.clone()) else {
-            self.status = "No matching key".into();
+            self.status = self.report("No matching key");
             cx.notify();
             return;
         };
@@ -357,14 +538,15 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.status = match step {
+        let message = match step {
             Ok(HistoryStep::Restored) => {
                 self.refresh_binding(window, cx);
-                restored.into()
+                restored.to_owned()
             }
-            Ok(HistoryStep::End) => end.into(),
-            Err(error) => format!("{failed}: {error}").into(),
+            Ok(HistoryStep::End) => end.to_owned(),
+            Err(error) => format!("{failed}: {error}"),
         };
+        self.status = self.report(&message);
         cx.notify();
     }
 
@@ -384,7 +566,7 @@ impl Editor {
 
     fn apply_binding(&mut self, binding: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_none() {
-            self.status = "Select a key first".into();
+            self.status = self.report("Select a key first");
             cx.notify();
             return;
         }
@@ -398,14 +580,63 @@ impl Editor {
         cx.notify();
     }
 
+    fn dismiss_guide(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = guide_flag_path(&self.path) else {
+            self.status = self.report("Could not save the guide flag");
+            cx.notify();
+            return;
+        };
+        match std::fs::write(&path, "dismissed\n") {
+            Ok(()) => self.show_guide = false,
+            Err(error) => {
+                self.status = self.report(&format!("Could not save the guide flag: {error}"));
+            }
+        }
+        cx.notify();
+    }
+
     fn aligned(&self) -> bool {
         self.keymap.matches_layout_len(self.layout.len())
+    }
+
+    fn guide_panel(&mut self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        if !self.show_guide {
+            return None;
+        }
+        let steps = GUIDE_STEPS.iter().enumerate().map(|(index, step)| {
+            div()
+                .id(SharedString::from(format!("guide-step-{}", index + 1)))
+                .text_sm()
+                .aria_label(SharedString::from(*step))
+                .child(*step)
+                .test_support()
+                .into_any_element()
+        });
+        Some(
+            div()
+                .id("guide")
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_4()
+                .py_2()
+                .bg(rgb(BAR))
+                .children(steps)
+                .child(
+                    Button::new("guide-dismiss")
+                        .label("Dismiss")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_guide(cx))),
+                )
+                .test_support()
+                .into_any_element(),
+        )
     }
 
     fn key_elements(&mut self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
         let layer = self.layer;
         let selected = self.selected;
         let aligned = self.aligned();
+        let unit = self.scale * UNIT;
         let mut keys = Vec::new();
         for index in 0..self.layout.len() {
             let Some((center_x, center_y)) = self.layout.key_center(index) else {
@@ -418,16 +649,16 @@ impl Editor {
                 key.legend.clone()
             };
             let chosen = selected == Some(index);
-            let left = PAD + (center_x - key.w / 2.0) * UNIT;
-            let top = PAD + (center_y - key.h / 2.0) * UNIT;
+            let left = PAD + (center_x - key.w / 2.0) * unit;
+            let top = PAD + (center_y - key.h / 2.0) * unit;
             keys.push(
                 div()
                     .id(SharedString::from(format!("key-{index}")))
                     .absolute()
                     .left(px(left))
                     .top(px(top))
-                    .w(px(key.w * UNIT - GAP))
-                    .h(px(key.h * UNIT - GAP))
+                    .w(px(key.w * unit - GAP))
+                    .h(px(key.h * unit - GAP))
                     .rounded_md()
                     .bg(rgb(if chosen { KEY_CHOSEN } else { KEY }))
                     .border_1()
@@ -476,7 +707,8 @@ impl Editor {
                         div()
                             .id("hint")
                             .text_sm()
-                            .child("Type a plain name. Save changes only the selected key.")
+                            .aria_label(HINT)
+                            .child(HINT)
                             .test_support(),
                     ),
             )
@@ -611,15 +843,78 @@ impl Editor {
                     .text_color(rgb(if active { INK_ON_ACCENT } else { INK }))
                     .text_sm()
                     .cursor_pointer()
+                    .aria_label(SharedString::from(name.clone()))
                     .child(name)
                     .test_support()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_layer(index, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_layer(index, window, cx);
                     }))
                     .into_any_element(),
             );
         }
         layers
+    }
+
+    fn layer_actions(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let layer = self.layer;
+        let empty = self.keymap.layers().get(layer).is_some_and(Layer::is_empty);
+        let mut actions = Vec::new();
+        if empty {
+            for (index, item) in self.keymap.layers().iter().enumerate() {
+                if index == layer || item.is_empty() {
+                    continue;
+                }
+                let name = item.display_name().unwrap_or(item.name()).to_owned();
+                actions.push(
+                    Button::new(SharedString::from(format!("fill-from-{index}")))
+                        .label(format!("Fill from {name}"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.apply_fill(index, window, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+        } else {
+            actions.push(
+                Button::new("clear-trans")
+                    .label("Clear to transparent")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.apply_clear(BlankBinding::Trans, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+            actions.push(
+                Button::new("clear-none")
+                    .label("Clear to none")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.apply_clear(BlankBinding::None, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        div()
+            .id("layer-actions")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .bg(rgb(BAR))
+            .child(
+                Input::new(&self.layer_name)
+                    .id("layer-name")
+                    .w(px(160.))
+                    .aria_label("Layer name"),
+            )
+            .child(
+                Button::new("layer-rename")
+                    .label("Rename")
+                    .on_click(cx.listener(|this, _, window, cx| this.apply_rename(window, cx))),
+            )
+            .children(actions)
+            .test_support()
+            .into_any_element()
     }
 }
 
@@ -629,6 +924,8 @@ impl Render for Editor {
         let (board_w, board_h) = self.layout.extent();
         let keys = self.key_elements(cx);
         let layers = self.layer_elements(cx);
+        let guide = self.guide_panel(cx);
+        let layer_actions = self.layer_actions(cx);
         let path_label = self
             .path
             .file_name()
@@ -636,6 +933,7 @@ impl Render for Editor {
             .unwrap_or("keymap")
             .to_owned();
         let status = self.status.clone();
+        let unit = self.scale * UNIT;
 
         div()
             .size_full()
@@ -643,6 +941,7 @@ impl Render for Editor {
             .flex_col()
             .bg(rgb(CANVAS))
             .text_color(rgb(INK))
+            .children(guide)
             .child(
                 div()
                     .flex()
@@ -672,6 +971,24 @@ impl Render for Editor {
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     )
                     .child(
+                        Button::new("zoom-out").label("Zoom out").on_click(
+                            cx.listener(|this, _, _, cx| this.zoom_by(1.0 / ZOOM_STEP, cx)),
+                        ),
+                    )
+                    .child(
+                        Button::new("zoom-in")
+                            .label("Zoom in")
+                            .on_click(cx.listener(|this, _, _, cx| this.zoom_by(ZOOM_STEP, cx))),
+                    )
+                    .child(
+                        Button::new("close")
+                            .label("Close")
+                            .tooltip("Close this window. A difference from disk asks first.")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.request_close(window, cx);
+                            })),
+                    )
+                    .child(
                         div()
                             .id("status")
                             .role(Role::Status)
@@ -682,6 +999,7 @@ impl Render for Editor {
                             .test_support(),
                     ),
             )
+            .child(layer_actions)
             .child(
                 div()
                     .id("board")
@@ -697,13 +1015,24 @@ impl Render for Editor {
                     .child(
                         div()
                             .relative()
-                            .w(px(board_w * UNIT + PAD * 2.0))
-                            .h(px(board_h * UNIT + PAD * 2.0))
+                            .w(px(board_w * unit + PAD * 2.0))
+                            .h(px(board_h * unit + PAD * 2.0))
                             .children(keys),
                     ),
             )
             .child(self.finder(cx))
     }
+}
+
+fn guide_flag_path(keymap: &Path) -> Option<PathBuf> {
+    let name = keymap.file_name()?.to_string_lossy();
+    let mut flag = keymap.to_path_buf();
+    flag.set_file_name(format!(".{name}.keyloom-guide"));
+    Some(flag)
+}
+
+fn guide_is_dismissed(keymap: &Path) -> bool {
+    guide_flag_path(keymap).is_some_and(|path| path.is_file())
 }
 
 fn keys_word(count: usize) -> &'static str {
@@ -756,44 +1085,150 @@ fn neighbor(indexes: &[usize], selected: Option<usize>, forward: bool) -> Option
     Some(target)
 }
 
-fn load_layout(keymap_path: &Path) -> Result<PhysicalLayout, String> {
+fn load_layout(keymap_path: &Path) -> Result<(PhysicalLayout, bool), String> {
     if let Some(parent) = keymap_path.parent() {
         let sibling = parent.join("info.json");
         if sibling.is_file() {
             let text = std::fs::read_to_string(&sibling).map_err(|error| error.to_string())?;
-            return PhysicalLayout::parse(&text).map_err(|error| error.to_string());
+            return PhysicalLayout::parse(&text)
+                .map(|layout| (layout, false))
+                .map_err(|error| error.to_string());
         }
     }
     PhysicalLayout::parse(include_str!("../../../fixtures/adv360/info.json"))
+        .map(|layout| (layout, true))
         .map_err(|error| error.to_string())
 }
 
-pub fn run(path: PathBuf) -> Result<(), String> {
-    let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+fn prepare_open(path: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     KeymapFile::parse(&text).map_err(|error| error.to_string())?;
-    load_layout(&path)?;
+    load_layout(path)?;
+    Ok(())
+}
+
+fn desktop_options() -> WindowOptions {
+    let bounds = Bounds {
+        origin: Point::default(),
+        size: size(px(1240.), px(760.)),
+    };
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("keyloom".into()),
+            appears_transparent: false,
+            traffic_light_position: None,
+        }),
+        ..Default::default()
+    }
+}
+
+struct Welcome {
+    path: Entity<InputState>,
+    editor: Option<Entity<Editor>>,
+    status: SharedString,
+    _path_sub: Subscription,
+}
+
+impl Welcome {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let path = cx.new(|cx| InputState::new(window, cx).placeholder("Path to a .keymap file"));
+        path.update(cx, |state, cx| state.focus(window, cx));
+        let path_sub = cx.subscribe_in(&path, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.open_typed(window, cx);
+            }
+        });
+        Self {
+            path,
+            editor: None,
+            status: "Open a keymap.".into(),
+            _path_sub: path_sub,
+        }
+    }
+
+    fn open_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.path.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            self.status = "Type a keymap path.".into();
+            cx.notify();
+            return;
+        }
+        let path = PathBuf::from(&text);
+        if let Err(error) = prepare_open(&path) {
+            self.status = error.into();
+            cx.notify();
+            return;
+        }
+        let editor =
+            cx.new(|cx| Editor::open(path, window, cx).unwrap_or_else(|error| panic!("{error}")));
+        self.editor = Some(editor);
+        cx.notify();
+    }
+}
+
+impl Render for Welcome {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(editor) = self.editor.clone() {
+            return div().size_full().child(editor).into_any_element();
+        }
+        let status = self.status.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .bg(rgb(CANVAS))
+            .text_color(rgb(INK))
+            .child(div().text_sm().child("Open a keymap"))
+            .child(
+                Input::new(&self.path)
+                    .id("keymap-path")
+                    .w(px(520.))
+                    .aria_label("Keymap path"),
+            )
+            .child(
+                Button::new("open-keymap")
+                    .label("Open")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_typed(window, cx))),
+            )
+            .child(
+                div()
+                    .id("status")
+                    .role(Role::Status)
+                    .text_sm()
+                    .aria_label(status.clone())
+                    .child(status)
+                    .test_support(),
+            )
+            .into_any_element()
+    }
+}
+
+pub fn run(path: PathBuf) -> Result<(), String> {
+    prepare_open(&path)?;
     let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
     app.run(move |cx| {
         gpui_kit::init(cx);
-        let bounds = Bounds {
-            origin: Point::default(),
-            size: size(px(1240.), px(760.)),
-        };
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("keyloom".into()),
-                appears_transparent: false,
-                traffic_light_position: None,
-            }),
-            ..Default::default()
-        };
         let open_path = path.clone();
-        gpui_kit::open_window(options, cx, move |window, cx| {
+        gpui_kit::open_window(desktop_options(), cx, move |window, cx| {
             cx.new(|cx| {
                 Editor::open(open_path.clone(), window, cx)
                     .unwrap_or_else(|error| panic!("{error}"))
             })
+        })
+        .expect("open window");
+    });
+    Ok(())
+}
+
+pub fn run_ask() -> Result<(), String> {
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    app.run(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::open_window(desktop_options(), cx, |window, cx| {
+            cx.new(|cx| Welcome::new(window, cx))
         })
         .expect("open window");
     });
@@ -1003,7 +1438,8 @@ mod tests {
             let edited = std::fs::read_to_string(&path).expect("edited keymap");
             assert_ne!(edited, original);
             window.click("undo", cx);
-            assert_eq!(window.find("status").label(), Some("Undone"));
+            let undone = with_disk("Undone");
+            assert_eq!(window.find("status").label(), Some(undone.as_str()));
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
             assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
             assert_eq!(
@@ -1039,7 +1475,8 @@ mod tests {
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
             assert_eq!(window.find("binding").value(), Some("&kp N1"));
             window.click("redo", cx);
-            assert_eq!(window.find("status").label(), Some("Redone"));
+            let redone = with_disk("Redone");
+            assert_eq!(window.find("status").label(), Some(redone.as_str()));
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
             window.click("undo", cx);
             window.click("key-1", cx);
@@ -1047,7 +1484,8 @@ mod tests {
             window.click("key-2", cx);
             assert_eq!(editor.read(cx).keymap.binding(0, 1), Some("&kp W"));
             window.click("redo", cx);
-            assert_eq!(window.find("status").label(), Some("Nothing to redo"));
+            let stuck = with_disk("Nothing to redo");
+            assert_eq!(window.find("status").label(), Some(stuck.as_str()));
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
             assert_eq!(editor.read(cx).keymap.binding(0, 1), Some("&kp W"));
             assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
@@ -1082,7 +1520,8 @@ mod tests {
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
             assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
             window.click("redo", cx);
-            assert_eq!(window.find("status").label(), Some("Redone"));
+            let redone = with_disk("Redone");
+            assert_eq!(window.find("status").label(), Some(redone.as_str()));
             assert_eq!(editor.read(cx).layer, 1);
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
             window.click("layer-0", cx);
@@ -1129,7 +1568,8 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
             assert_eq!(window.find("binding").value(), Some("&kp Q"));
-            assert_eq!(window.find("status").label(), Some("Edited"));
+            let edited = with_disk("Edited");
+            assert_eq!(window.find("status").label(), Some(edited.as_str()));
             assert!(window.find("key-0").visible());
             window.click("save", cx);
             assert_eq!(window.find("status").label(), Some("Saved"));
@@ -1137,7 +1577,8 @@ mod tests {
             assert_binding_splice(&original, &saved, "EQUAL", "Q");
 
             window.click("undo", cx);
-            assert_eq!(window.find("status").label(), Some("Undone"));
+            let undone = with_disk("Undone");
+            assert_eq!(window.find("status").label(), Some(undone.as_str()));
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
             assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
             assert_eq!(std::fs::read_to_string(&path).expect("keymap"), saved);
@@ -1149,7 +1590,8 @@ mod tests {
             assert_eq!(window.find("redo").label(), Some("Redo"));
 
             window.click("undo", cx);
-            assert_eq!(window.find("status").label(), Some("Undone"));
+            let undone_again = with_disk("Undone");
+            assert_eq!(window.find("status").label(), Some(undone_again.as_str()));
             window.click("save", cx);
             assert_eq!(window.find("status").label(), Some("Saved"));
         })
@@ -1174,10 +1616,47 @@ mod tests {
         assert_eq!(window.find("undo").label(), Some("Undo"));
         assert_eq!(window.find("redo").label(), Some("Redo"));
         assert_eq!(window.find("save").label(), Some("Save"));
+        assert_eq!(window.find("zoom-in").label(), Some("Zoom in"));
+        assert_eq!(window.find("zoom-out").label(), Some("Zoom out"));
+        assert_eq!(window.find("close").label(), Some("Close"));
         assert!(window.find("layer-0").visible());
         assert!(window.find("find-key").visible());
         assert!(window.find("hint").visible());
         assert!(window.find("binding").visible());
+    }
+
+    fn assert_zoom_range(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+        let before = window.find("key-0").bounds().size;
+        window.click("zoom-in", cx);
+        let after = window.find("key-0").bounds().size;
+        assert!(after.width > before.width);
+        assert!(after.height > before.height);
+        let mut widest = after.width;
+        for _ in 0..6 {
+            window.click("zoom-in", cx);
+            let width = window.find("key-0").bounds().size.width;
+            assert!(width >= widest);
+            widest = width;
+        }
+        window.click("zoom-in", cx);
+        assert_eq!(window.find("key-0").bounds().size.width, widest);
+        window.click("zoom-out", cx);
+        assert!(window.find("key-0").bounds().size.width < widest);
+        let mut narrowest = window.find("key-0").bounds().size.width;
+        for _ in 0..10 {
+            window.click("zoom-out", cx);
+            let width = window.find("key-0").bounds().size.width;
+            assert!(width <= narrowest);
+            narrowest = width;
+        }
+        window.click("zoom-out", cx);
+        assert_eq!(window.find("key-0").bounds().size.width, narrowest);
+        assert!(narrowest < widest);
+        assert!(window.find("key-75").bounds().origin.x > window.find("key-0").bounds().origin.x);
+    }
+
+    fn with_disk(message: &str) -> String {
+        format!("{message}. The file on disk is unchanged.")
     }
 
     fn assert_binding_splice(original: &str, saved: &str, from: &str, to: &str) {
@@ -1203,7 +1682,8 @@ mod tests {
             assert_eq!(editor.read(cx).keymap.binding(0, 15), Some("&kp Q"));
             window.click("style-tap", cx);
             assert_eq!(window.find("binding").value(), Some("&kp LS(Q)"));
-            assert_eq!(window.find("status").label(), Some("Edited"));
+            let edited = with_disk("Edited");
+            assert_eq!(window.find("status").label(), Some(edited.as_str()));
             window.click("save", cx);
             let saved = std::fs::read_to_string(&path).expect("saved");
             let (start, end_before, end_after) = changed_ends(&original, &saved);
@@ -1218,17 +1698,13 @@ mod tests {
             window.click("mod-lctrl", cx);
             window.click("style-sticky", cx);
             assert_eq!(window.find("binding").value(), Some("&kp LS(LC(Q))"));
-            assert_eq!(
-                window.find("status").label(),
-                Some("Sticky is one modifier.")
-            );
+            let sticky = with_disk("Sticky is one modifier.");
+            assert_eq!(window.find("status").label(), Some(sticky.as_str()));
             window.click("undo", cx);
             window.click("style-hold", cx);
             assert_eq!(window.find("binding").value(), Some("&kp LS(LC(Q))"));
-            assert_eq!(
-                window.find("status").label(),
-                Some("Hold-then-tap is one modifier.")
-            );
+            let hold = with_disk("Hold-then-tap is one modifier.");
+            assert_eq!(window.find("status").label(), Some(hold.as_str()));
             window.click("undo", cx);
             window.click("mod-lctrl", cx);
             window.click("style-sticky", cx);
@@ -1251,14 +1727,87 @@ mod tests {
             window.click("mod-lshft", cx);
             assert_eq!(editor.read(cx).keymap.binding(0, 6), Some("&tog 1"));
             window.click("style-tap", cx);
-            assert_eq!(
-                window.find("status").label(),
-                Some("The raw field is the editor for that binding.")
-            );
+            let raw = with_disk("The raw field is the editor for that binding.");
+            assert_eq!(window.find("status").label(), Some(raw.as_str()));
             assert_eq!(editor.read(cx).keymap.binding(0, 6), Some("&tog 1"));
             assert!(editor.read(cx).keymap.source().contains("homerow_mods"));
         })
         .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn fill_rename_and_clear_undo_one_layer_at_a_time(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("layers");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("clear-trans").label(),
+                Some("Clear to transparent")
+            );
+            assert_eq!(window.find("clear-none").label(), Some("Clear to none"));
+            assert!(window.try_find("fill-from-0").is_none());
+            window.click("layer-4", cx);
+            assert!(window.try_find("clear-trans").is_none());
+            assert_eq!(window.find("fill-from-0").label(), Some("Fill from Base"));
+            assert_eq!(window.find("layer-name").value(), Some("Red"));
+            window.click("fill-from-0", cx);
+            let unreachable = with_disk(
+                "This layer cannot be reached from the base layer, and there is no path back.",
+            );
+            assert_eq!(window.find("status").label(), Some(unreachable.as_str()));
+            assert!(!editor.read(cx).keymap.layers()[4].is_reserved());
+            window.click("save", cx);
+            let filled = std::fs::read_to_string(&path).expect("filled");
+            assert_ne!(filled, original);
+            assert!(filled.contains("#include <behaviors.dtsi>"));
+            assert!(filled.contains("#include \"macros.dtsi\""));
+            assert!(filled.contains("homerow_mods"));
+            window.click("key-0", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            window.click("layer-name", cx);
+            let length = window
+                .find("layer-name")
+                .value()
+                .map_or(0, |value| value.chars().count());
+            for _ in 0..length {
+                window.press("backspace", cx);
+            }
+            window.input("Nav", cx);
+            window.click("layer-rename", cx);
+            let edited = with_disk("Edited");
+            assert_eq!(window.find("status").label(), Some(edited.as_str()));
+            assert_eq!(window.find("layer-4").label(), Some("Nav"));
+            window.click("save", cx);
+            let renamed = std::fs::read_to_string(&path).expect("renamed");
+            assert!(renamed.contains("homerow_mods"));
+            assert!(renamed.contains("\"Nav\""));
+            window.click("clear-trans", cx);
+            assert_eq!(window.find("binding").value(), Some("&trans"));
+            window.click("save", cx);
+            let cleared = std::fs::read_to_string(&path).expect("cleared");
+            assert!(cleared.contains("#include \"version.dtsi\""));
+            assert_eq!(editor.read(cx).keymap.binding(4, 0), Some("&trans"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            window.click("undo", cx);
+            let undone = with_disk("Undone");
+            assert_eq!(window.find("status").label(), Some(undone.as_str()));
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            assert_eq!(window.find("layer-4").label(), Some("Nav"));
+            window.click("undo", cx);
+            assert_eq!(window.find("layer-4").label(), Some("Red"));
+            assert_eq!(editor.read(cx).keymap.binding(4, 0), Some("&kp EQUAL"));
+            window.click("undo", cx);
+            window.click("key-0", cx);
+            let empty = with_disk("No binding on this layer");
+            assert_eq!(window.find("status").label(), Some(empty.as_str()));
+            assert!(editor.read(cx).keymap.layers()[4].is_reserved());
+            window.click("save", cx);
+        })
+        .expect("window");
+        assert_eq!(std::fs::read_to_string(&path).expect("restored"), original);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1329,6 +1878,127 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
         })
         .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn open_welcome(
+        cx: &mut TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<super::Welcome>) {
+        cx.update(|cx| {
+            let bounds = Bounds {
+                origin: Point::default(),
+                size: size(px(1280.), px(800.)),
+            };
+            let (window, welcome) = gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| super::Welcome::new(window, cx)),
+            )
+            .expect("open test window");
+            (window, welcome)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn opens_a_path_zooms_and_keeps_unsaved_bytes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("ask");
+        let (handle, _welcome) = open_welcome(cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("key-0").is_none());
+            assert_eq!(window.find("status").label(), Some("Open a keymap."));
+            window.click("keymap-path", cx);
+            window.press("enter", cx);
+        })
+        .expect("empty enter");
+        cx.run_until_parked();
+        let typed = path.to_str().expect("utf8").to_owned();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("status").label(), Some("Type a keymap path."));
+            window.input("missing.keymap", cx);
+            window.click("open-keymap", cx);
+            assert!(window.try_find("key-0").is_none());
+            let failed = window.find("status").label().unwrap_or("").to_owned();
+            assert_ne!(failed, "Open a keymap.");
+            for _ in 0.."missing.keymap".chars().count() {
+                window.press("backspace", cx);
+            }
+            window.input(&typed, cx);
+            window.press("enter", cx);
+        })
+        .expect("type a path");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("key-0").visible());
+            assert!(window.find("key-75").visible());
+            assert_eq!(window.find("status").label(), Some("Open"));
+            assert!(
+                window.find("key-75").bounds().origin.x > window.find("key-0").bounds().origin.x
+            );
+
+            assert_zoom_range(window, cx);
+            window.scroll(
+                "board",
+                gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -4.)),
+                cx,
+            );
+            assert!(window.find("key-0").visible());
+            assert!(window.find("key-75").visible());
+
+            window.click("key-0", cx);
+            replace_binding(window, "&kp Q", cx);
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+            let saved = std::fs::read_to_string(&path).expect("saved keymap");
+            assert_ne!(saved, original);
+            window.click("undo", cx);
+            let undone = with_disk("Undone");
+            assert_eq!(window.find("status").label(), Some(undone.as_str()));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), saved);
+            window.click("close", cx);
+        })
+        .expect("ask");
+
+        assert_eq!(
+            cx.pending_prompt(),
+            Some((
+                "Discard unsaved keymap bytes?".to_owned(),
+                "The file on disk is unchanged.".to_owned()
+            ))
+        );
+        let saved = std::fs::read_to_string(&path).expect("still saved");
+        cx.simulate_prompt_answer("Keep open");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("key-0").visible());
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+        })
+        .expect("save the undone bytes");
+        assert_eq!(std::fs::read_to_string(&path).expect("restored"), original);
+        assert_ne!(original, saved);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-0", cx);
+            replace_binding(window, "&kp Q", cx);
+            window.click("close", cx);
+        })
+        .expect("dirty again");
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Discard");
+        cx.run_until_parked();
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("discard leaves disk"),
+            original
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1523,7 +2193,8 @@ mod tests {
             window.press("right", cx);
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
             assert_eq!(editor.read(cx).selected, Some(1));
-            assert_eq!(window.find("status").label(), Some("Edited"));
+            let edited = with_disk("Edited");
+            assert_eq!(window.find("status").label(), Some(edited.as_str()));
             assert_eq!(on_disk(&path), original);
 
             window.click("find-key", cx);
@@ -1546,7 +2217,8 @@ mod tests {
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
             assert_eq!(on_disk(&path), original);
             window.press(redo, cx);
-            assert_eq!(window.find("status").label(), Some("Redone"));
+            let redone = with_disk("Redone");
+            assert_eq!(window.find("status").label(), Some(redone.as_str()));
             assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
             assert_eq!(on_disk(&path), original);
             window.press(undo, cx);
@@ -1574,11 +2246,146 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[gpui_kit::test]
+    fn a_missing_sibling_uses_the_bundled_layout_without_confirming_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!(
+            "keyloom-bundled-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let stock = dir.join("stock.keymap");
+        std::fs::write(
+            &stock,
+            include_str!("../../../fixtures/adv360/stock.keymap"),
+        )
+        .expect("stock");
+        let (handle, _editor) = open_editor(cx, &stock);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some("The bundled Advantage360 layout is in use.")
+            );
+            assert!(window.find("key-0").visible());
+            assert!(window.find("key-75").visible());
+            assert!(window.try_find("key-76").is_none());
+        })
+        .expect("bundled");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("close", cx);
+        })
+        .expect("clean close");
+        assert!(!cx.has_pending_prompt());
+
+        let tiny = dir.join("tiny.keymap");
+        std::fs::write(
+            &tiny,
+            r#"/ {
+    keymap {
+        compatible = "zmk,keymap";
+        default_layer {
+            display-name = "Base";
+            bindings = < &kp A &kp B >;
+        };
+    };
+};
+"#,
+        )
+        .expect("tiny");
+        let (tiny_window, _) = open_editor(cx, &tiny);
+        cx.update_window(tiny_window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some(
+                    "The bundled Advantage360 layout is in use. Base has 2 keys. The layout has 76 keys. The file was not written."
+                )
+            );
+        })
+        .expect("mismatched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn changed_ends_ignores_a_shared_prefix_and_suffix() {
         let (start, end_before, end_after) = changed_ends("aa OLD zz", "aa NEW zz");
         assert_eq!(start, 3);
         assert_eq!(&"aa OLD zz"[start..end_before], "OLD");
         assert_eq!(&"aa NEW zz"[start..end_after], "NEW");
+    }
+
+    #[gpui_kit::test]
+    fn guide_shows_four_steps_and_dismiss_leaves_the_keymap(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("guide");
+        let (handle, _editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_open_board(window);
+            let steps = [
+                window.find("guide-step-1").label().map(str::to_owned),
+                window.find("guide-step-2").label().map(str::to_owned),
+                window.find("guide-step-3").label().map(str::to_owned),
+                window.find("guide-step-4").label().map(str::to_owned),
+            ];
+            assert!(window.try_find("guide-step-5").is_none());
+            let text = steps
+                .iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                text.len() < 240,
+                "the guide is four steps, not a manual: {text}"
+            );
+            assert!(
+                !text.to_lowercase().contains("usb"),
+                "the guide does not mention USB: {text}"
+            );
+            assert_eq!(
+                steps,
+                [
+                    Some("Open a keymap.".to_owned()),
+                    Some("Click a key.".to_owned()),
+                    Some("Type a plain name such as equals, then press Enter.".to_owned()),
+                    Some("Save.".to_owned()),
+                ]
+            );
+            assert_eq!(
+                window.find("hint").label(),
+                Some("Type a plain name. Save changes only the selected key.")
+            );
+            window.click("guide-dismiss", cx);
+            assert!(window.try_find("guide").is_none());
+            assert!(window.try_find("guide-step-1").is_none());
+            assert!(window.find("hint").visible());
+        })
+        .expect("window");
+
+        let saved = std::fs::read_to_string(&path).expect("keymap");
+        assert_eq!(saved, original, "dismiss does not change keymap bytes");
+        let flag = dir.join(".adv360.keymap.keyloom-guide");
+        assert!(flag.is_file(), "dismiss writes a flag outside the keymap");
+        assert_ne!(flag, path);
+
+        let (handle, _editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("guide").is_none(),
+                "the next launch stays quiet"
+            );
+            assert!(window.find("hint").visible());
+            assert_eq!(window.find("status").label(), Some("Open"));
+        })
+        .expect("second window");
+        assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
