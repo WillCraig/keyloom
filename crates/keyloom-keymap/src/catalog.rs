@@ -33,6 +33,12 @@ pub fn search_actions(query: &str) -> Vec<&'static KeyAction> {
     found.into_iter().map(|(_, action)| action).collect()
 }
 
+/// The catalog row whose binding text matches `binding` exactly, after trim.
+pub fn action_for_binding(binding: &str) -> Option<&'static KeyAction> {
+    let binding = binding.trim();
+    actions().iter().find(|action| action.binding == binding)
+}
+
 fn actions() -> &'static [KeyAction] {
     static ALL: OnceLock<Vec<KeyAction>> = OnceLock::new();
     ALL.get_or_init(build)
@@ -459,6 +465,22 @@ const ROWS: &[(&str, &str, &str, &str, &str, bool)] = &[
         false,
     ),
     (
+        "&mkp MB4",
+        "Mouse button 4",
+        "The fourth mouse button.",
+        "Mb4",
+        "Mouse",
+        false,
+    ),
+    (
+        "&mkp MB5",
+        "Mouse button 5",
+        "The fifth mouse button.",
+        "Mb5",
+        "Mouse",
+        false,
+    ),
+    (
         "&mmv MOVE_UP",
         "Mouse up",
         "Moves the pointer up.",
@@ -491,10 +513,74 @@ const ROWS: &[(&str, &str, &str, &str, &str, bool)] = &[
         false,
     ),
     (
+        "&msc MOVE_X(-64)",
+        "Scroll left",
+        "Scrolls left. The mouse layer uses a distance of 64.",
+        "X-64",
+        "Mouse",
+        false,
+    ),
+    (
+        "&msc MOVE_X(64)",
+        "Scroll right",
+        "Scrolls right. The mouse layer uses a distance of 64.",
+        "X64",
+        "Mouse",
+        false,
+    ),
+    (
+        "&msc MOVE_Y(64)",
+        "Scroll up",
+        "Scrolls up. The mouse layer uses a distance of 64.",
+        "Y64",
+        "Mouse",
+        false,
+    ),
+    (
+        "&msc MOVE_Y(-64)",
+        "Scroll down",
+        "Scrolls down. The mouse layer uses a distance of 64.",
+        "Y-64",
+        "Mouse",
+        false,
+    ),
+    (
         "&bt BT_SEL 0",
         "Bluetooth profile 1",
         "Selects the first paired computer.",
         "BT 0",
+        "Bluetooth",
+        false,
+    ),
+    (
+        "&bt BT_SEL 1",
+        "Bluetooth profile 2",
+        "Selects the second paired computer.",
+        "BT 1",
+        "Bluetooth",
+        false,
+    ),
+    (
+        "&bt BT_SEL 2",
+        "Bluetooth profile 3",
+        "Selects the third paired computer.",
+        "BT 2",
+        "Bluetooth",
+        false,
+    ),
+    (
+        "&bt BT_SEL 3",
+        "Bluetooth profile 4",
+        "Selects the fourth paired computer.",
+        "BT 3",
+        "Bluetooth",
+        false,
+    ),
+    (
+        "&bt BT_SEL 4",
+        "Bluetooth profile 5",
+        "Selects the fifth paired computer.",
+        "BT 4",
         "Bluetooth",
         false,
     ),
@@ -554,11 +640,100 @@ const ROWS: &[(&str, &str, &str, &str, &str, bool)] = &[
         "System",
         false,
     ),
+    (
+        "&sys_reset",
+        "System reset",
+        "Restarts the keyboard. This is not the firmware updater.",
+        "Reset",
+        "System",
+        false,
+    ),
+    (
+        "&stp STP_BAT",
+        "Battery",
+        "The key that asks the keyboard for its battery level.",
+        "Bat",
+        "System",
+        false,
+    ),
+    (
+        "&macro_ver",
+        "Version macro",
+        "The macro_ver call. The body stays in macros.dtsi.",
+        "Ver",
+        "System",
+        false,
+    ),
+    (
+        "&kp KP_NUM",
+        "Keypad num",
+        "Num lock on the keypad layer.",
+        "Num",
+        "Keypad",
+        false,
+    ),
+    (
+        "&kp KP_EQUAL",
+        "Keypad equals",
+        "Equals on the keypad layer.",
+        "K=",
+        "Keypad",
+        false,
+    ),
+    (
+        "&kp KP_DIVIDE",
+        "Keypad divide",
+        "Divide on the keypad layer.",
+        "K/",
+        "Keypad",
+        false,
+    ),
+    (
+        "&kp KP_MULTIPLY",
+        "Keypad multiply",
+        "Multiply on the keypad layer.",
+        "K*",
+        "Keypad",
+        false,
+    ),
+    (
+        "&kp KP_MINUS",
+        "Keypad minus",
+        "Minus on the keypad layer.",
+        "K-",
+        "Keypad",
+        false,
+    ),
+    (
+        "&kp KP_PLUS",
+        "Keypad plus",
+        "Plus on the keypad layer.",
+        "K+",
+        "Keypad",
+        false,
+    ),
+    (
+        "&kp KP_ENTER",
+        "Keypad enter",
+        "Enter on the keypad layer.",
+        "KEnt",
+        "Keypad",
+        false,
+    ),
+    (
+        "&kp KP_DOT",
+        "Keypad dot",
+        "The decimal point on the keypad layer.",
+        "K.",
+        "Keypad",
+        false,
+    ),
 ];
 
 #[cfg(test)]
 mod tests {
-    use super::search_actions;
+    use super::{action_for_binding, search_actions};
+    use crate::key_label;
 
     #[test]
     fn an_empty_search_offers_a_short_start_list() {
@@ -594,5 +769,98 @@ mod tests {
     fn results_stay_short() {
         assert!(search_actions("a").len() <= 8);
         assert!(!search_actions("a").is_empty());
+        assert!(search_actions("bluetooth").len() <= 8);
+        assert!(search_actions("scroll").len() <= 8);
+        assert!(search_actions("keypad").len() <= 8);
+        assert!(search_actions("battery").len() <= 8);
+    }
+
+    #[test]
+    fn adv360_bindings_have_plain_names_and_the_same_short_label() {
+        let rows = [
+            ("&bt BT_SEL 1", "Bluetooth profile 2", "BT 1"),
+            ("&bt BT_SEL 2", "Bluetooth profile 3", "BT 2"),
+            ("&bt BT_SEL 3", "Bluetooth profile 4", "BT 3"),
+            ("&bt BT_SEL 4", "Bluetooth profile 5", "BT 4"),
+            ("&stp STP_BAT", "Battery", "Bat"),
+            ("&mkp MB4", "Mouse button 4", "Mb4"),
+            ("&mkp MB5", "Mouse button 5", "Mb5"),
+            ("&msc MOVE_X(-64)", "Scroll left", "X-64"),
+            ("&msc MOVE_X(64)", "Scroll right", "X64"),
+            ("&msc MOVE_Y(64)", "Scroll up", "Y64"),
+            ("&msc MOVE_Y(-64)", "Scroll down", "Y-64"),
+            ("&kp KP_NUM", "Keypad num", "Num"),
+            ("&kp KP_EQUAL", "Keypad equals", "K="),
+            ("&kp KP_DIVIDE", "Keypad divide", "K/"),
+            ("&kp KP_MULTIPLY", "Keypad multiply", "K*"),
+            ("&kp KP_MINUS", "Keypad minus", "K-"),
+            ("&kp KP_PLUS", "Keypad plus", "K+"),
+            ("&kp KP_ENTER", "Keypad enter", "KEnt"),
+            ("&kp KP_DOT", "Keypad dot", "K."),
+            ("&macro_ver", "Version macro", "Ver"),
+            ("&sys_reset", "System reset", "Reset"),
+        ];
+        for (binding, title, legend) in rows {
+            let action = action_for_binding(binding).unwrap_or_else(|| panic!("missing {binding}"));
+            assert_eq!(action.title, title, "{binding}");
+            assert_eq!(action.legend, legend, "{binding}");
+            assert_eq!(key_label(binding), legend, "{binding}");
+        }
+    }
+
+    #[test]
+    fn typed_names_keep_the_exact_title_rank() {
+        assert_eq!(search_actions("battery")[0].binding, "&stp STP_BAT");
+        assert_eq!(search_actions("battery")[0].title, "Battery");
+        assert_eq!(search_actions("keypad plus")[0].binding, "&kp KP_PLUS");
+        assert_eq!(search_actions("keypad plus")[0].title, "Keypad plus");
+        assert_eq!(search_actions("scroll left")[0].binding, "&msc MOVE_X(-64)");
+        assert_eq!(search_actions("system reset")[0].binding, "&sys_reset");
+        assert_eq!(search_actions("system reset")[0].title, "System reset");
+        assert_eq!(search_actions("=")[0].binding, "&kp EQUAL");
+
+        let bluetooth: Vec<&str> = search_actions("bluetooth")
+            .iter()
+            .map(|action| action.title.as_str())
+            .collect();
+        assert_eq!(
+            bluetooth,
+            [
+                "Bluetooth profile 1",
+                "Bluetooth profile 2",
+                "Bluetooth profile 3",
+                "Bluetooth profile 4",
+                "Bluetooth profile 5",
+                "Clear Bluetooth",
+            ]
+        );
+
+        let scroll: Vec<&str> = search_actions("scroll")
+            .iter()
+            .map(|action| action.binding.as_str())
+            .collect();
+        assert_eq!(
+            scroll,
+            [
+                "&msc MOVE_Y(-64)",
+                "&msc MOVE_X(-64)",
+                "&msc MOVE_X(64)",
+                "&msc MOVE_Y(64)",
+            ]
+        );
+        assert!(action_for_binding("&msc MOVE_X(-32)").is_none());
+        assert!(action_for_binding("&msc MOVE_Y(10)").is_none());
+        assert!(action_for_binding("&mmv MOVE_X(-64)").is_none());
+        assert_eq!(key_label("&msc MOVE_X(-32)"), "X-32");
+        assert_eq!(
+            action_for_binding("&bootloader").unwrap().title,
+            "Bootloader"
+        );
+        assert_eq!(key_label("&bootloader"), "Reset");
+        assert_eq!(key_label("&sys_reset"), "Reset");
+        assert_ne!(
+            action_for_binding("&sys_reset").unwrap().title,
+            action_for_binding("&bootloader").unwrap().title
+        );
     }
 }

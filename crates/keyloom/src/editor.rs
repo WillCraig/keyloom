@@ -9,8 +9,8 @@ use gpui_kit::{
     WindowOptions, div, px, rgb, size,
 };
 use keyloom_keymap::{
-    EditError, EditHistory, HistoryStep, KeymapFile, ParseError, PhysicalLayout, key_label,
-    search_actions,
+    EditError, EditHistory, HistoryStep, KeymapFile, ParseError, PhysicalLayout,
+    action_for_binding, key_label, search_actions,
 };
 
 const UNIT: f32 = 50.0;
@@ -351,9 +351,35 @@ impl Editor {
                             .id("binding")
                             .w(px(360.))
                             .aria_label("Binding"),
-                    ),
+                    )
+                    .children(self.binding_note(cx)),
             )
             .into_any_element()
+    }
+
+    fn binding_note(&self, cx: &App) -> Vec<gpui_kit::AnyElement> {
+        let Some(action) = action_for_binding(&self.field_text(cx)) else {
+            return Vec::new();
+        };
+        let title = action.title.clone();
+        let detail = action.detail.clone();
+        vec![
+            div()
+                .id("binding-name")
+                .text_sm()
+                .flex_shrink_0()
+                .aria_label(title.clone())
+                .child(title)
+                .test_support()
+                .into_any_element(),
+            div()
+                .id("binding-detail")
+                .text_sm()
+                .aria_label(detail.clone())
+                .child(detail)
+                .test_support()
+                .into_any_element(),
+        ]
     }
 
     fn pick_buttons(&mut self, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
@@ -905,6 +931,82 @@ mod tests {
         assert_eq!(&saved[start..end_after], to);
         assert!(saved.contains("#include <behaviors.dtsi>"));
         assert!(saved.contains("#include \"macros.dtsi\""));
+    }
+
+    #[gpui_kit::test]
+    fn mouse_button_has_a_plain_name_and_battery_search_splices_one_span(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!(
+            "keyloom-mouse-names-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("adv360.keymap");
+        let original = include_str!("../../../fixtures/adv360/mouse.keymap");
+        std::fs::write(&path, original).expect("keymap");
+        std::fs::write(
+            dir.join("info.json"),
+            include_str!("../../../fixtures/adv360/info.json"),
+        )
+        .expect("layout");
+        let parsed = keyloom_keymap::KeymapFile::parse(original).expect("mouse keymap");
+        let mut found = None;
+        for layer in 0..parsed.layers().len() {
+            for index in 0..parsed.layers()[layer].len() {
+                if parsed.binding(layer, index) == Some("&mkp MB4") {
+                    found = Some((layer, index));
+                }
+            }
+        }
+        let (layer, index) = found.expect("mouse button 4");
+
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(format!("layer-{layer}"), cx);
+            window.click(format!("key-{index}"), cx);
+            window.render_frame(cx);
+            assert_eq!(
+                editor.read(cx).keymap.binding(layer, index),
+                Some("&mkp MB4")
+            );
+            assert_eq!(window.find("binding").value(), Some("&mkp MB4"));
+            assert_eq!(window.find("binding-name").label(), Some("Mouse button 4"));
+            assert_eq!(
+                window.find("binding-detail").label(),
+                Some("The fourth mouse button.")
+            );
+            window.click("find-key", cx);
+            window.input("battery", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("pick-0").label(), Some("Battery"));
+            window.click("pick-0", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                editor.read(cx).keymap.binding(layer, index),
+                Some("&stp STP_BAT")
+            );
+            assert_eq!(window.find("binding").value(), Some("&stp STP_BAT"));
+            assert_eq!(window.find("binding-name").label(), Some("Battery"));
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+        })
+        .expect("window");
+
+        let saved = std::fs::read_to_string(&path).expect("saved keymap");
+        let from = "&mkp MB4";
+        let to = "&stp STP_BAT";
+        assert_eq!(original.matches(from).count(), 1);
+        let start = original.find(from).expect("mb4 span");
+        assert_eq!(&saved[..start], &original[..start]);
+        assert_eq!(&saved[start..start + to.len()], to);
+        assert_eq!(&saved[start + to.len()..], &original[start + from.len()..]);
+        assert!(saved.contains("homerow_mods"));
+        assert!(saved.contains("#include \"macros.dtsi\""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
