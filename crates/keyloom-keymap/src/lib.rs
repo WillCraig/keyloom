@@ -9,6 +9,7 @@ mod history;
 mod keymap;
 mod label;
 mod layout;
+mod modifiers;
 
 pub use catalog::{KeyAction, search_actions};
 pub use error::{EditError, LayoutError, ParseError};
@@ -16,3 +17,4 @@ pub use history::{EditHistory, HistoryStep};
 pub use keymap::{Directive, DirectiveKind, KeymapFile, Layer};
 pub use label::key_label;
 pub use layout::{PhysicalKey, PhysicalLayout};
+pub use modifiers::{Modifier, ModifierOutcome, ModifierSet, ModifierStyle, modifier_list};
