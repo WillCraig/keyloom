@@ -13,6 +13,6 @@ mod layout;
 pub use catalog::{KeyAction, search_actions};
 pub use error::{EditError, LayoutError, ParseError};
 pub use history::{EditHistory, HistoryStep};
-pub use keymap::{Directive, DirectiveKind, KeymapFile, Layer};
+pub use keymap::{BlankBinding, Directive, DirectiveKind, KeymapFile, Layer, LayerNotice};
 pub use label::key_label;
 pub use layout::{PhysicalKey, PhysicalLayout};
