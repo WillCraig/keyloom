@@ -9,9 +9,10 @@ use gpui_kit::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, rgb, size,
 };
 use keyloom_keymap::{
-    BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, ModifierOutcome,
-    ModifierSet, ModifierStyle, ParseError, PhysicalLayout, action_for_binding, key_label,
-    modifier_list, search_actions,
+    BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, LetterLayout,
+    ModifierOutcome, ModifierSet, ModifierStyle, ParseError, PhysicalLayout, QuickPreview,
+    action_for_binding, alt_gui_preview, function_preview, function_row_available, key_label,
+    letter_preview, modifier_list, search_actions, transparent_preview,
 };
 
 const UNIT: f32 = 50.0;
@@ -61,6 +62,7 @@ pub struct Editor {
     layout: PhysicalLayout,
     layer: usize,
     selected: Option<usize>,
+    preview: Option<QuickPreview>,
     mods: ModifierSet,
     binding: Entity<InputState>,
     layer_name: Entity<InputState>,
@@ -120,6 +122,7 @@ impl Editor {
             layout,
             layer: 0,
             selected: None,
+            preview: None,
             mods: ModifierSet::default(),
             binding,
             layer_name,
@@ -311,6 +314,7 @@ impl Editor {
         }
         self.layer = layer;
         self.selected = None;
+        self.preview = None;
         self.mods = ModifierSet::default();
         let name = self
             .keymap
@@ -322,6 +326,87 @@ impl Editor {
         self.layer_name.update(cx, |state, cx| {
             state.set_value(SharedString::from(name), window, cx);
         });
+        cx.notify();
+    }
+
+    fn show_preview(&mut self, preview: QuickPreview, cx: &mut Context<Self>) {
+        self.preview = Some(preview);
+        self.status = self.report("Preview");
+        cx.notify();
+    }
+
+    fn preview_letters(&mut self, letters: LetterLayout, cx: &mut Context<Self>) {
+        match letter_preview(&self.keymap, &self.layout, self.layer, letters) {
+            Ok(preview) => self.show_preview(preview, cx),
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn preview_alt_gui(&mut self, cx: &mut Context<Self>) {
+        match alt_gui_preview(&self.keymap, self.layer) {
+            Ok(preview) => self.show_preview(preview, cx),
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn preview_function_row(&mut self, cx: &mut Context<Self>) {
+        match function_preview(&self.keymap, self.layer) {
+            Ok(preview) => self.show_preview(preview, cx),
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn preview_transparent(&mut self, cx: &mut Context<Self>) {
+        match transparent_preview(&self.keymap, self.layer) {
+            Ok(preview) => self.show_preview(preview, cx),
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel_preview(&mut self, cx: &mut Context<Self>) {
+        self.preview = None;
+        self.status = self.report("Canceled");
+        cx.notify();
+    }
+
+    fn apply_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(preview) = self.preview.clone() else {
+            return;
+        };
+        let before = self.keymap.source().to_owned();
+        match self.keymap.apply_quick(self.layer, &preview) {
+            Ok(()) => {
+                self.history.record(&before, self.keymap.source());
+                let message = if self.keymap.source() == before {
+                    "Nothing to change"
+                } else {
+                    "Edited"
+                };
+                self.status = self.report(message);
+                self.preview = None;
+                self.refresh_binding(window, cx);
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.status = self.report(&message);
+            }
+        }
         cx.notify();
     }
 
@@ -855,6 +940,104 @@ impl Editor {
         layers
     }
 
+    fn quick_actions(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let mut buttons = vec![
+            Button::new("quick-qwerty")
+                .label("QWERTY")
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.preview_letters(LetterLayout::Qwerty, cx)),
+                )
+                .into_any_element(),
+            Button::new("quick-dvorak")
+                .label("Dvorak")
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.preview_letters(LetterLayout::Dvorak, cx)),
+                )
+                .into_any_element(),
+            Button::new("quick-colemak")
+                .label("Colemak")
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.preview_letters(LetterLayout::Colemak, cx)),
+                )
+                .into_any_element(),
+            Button::new("quick-alt-gui")
+                .label("Alt/Gui")
+                .on_click(cx.listener(|this, _, _, cx| this.preview_alt_gui(cx)))
+                .into_any_element(),
+        ];
+        if function_row_available(&self.keymap) {
+            buttons.push(
+                Button::new("quick-fn")
+                    .label("Function row")
+                    .on_click(cx.listener(|this, _, _, cx| this.preview_function_row(cx)))
+                    .into_any_element(),
+            );
+        }
+        buttons.push(
+            Button::new("quick-trans")
+                .label("Transparent")
+                .on_click(cx.listener(|this, _, _, cx| this.preview_transparent(cx)))
+                .into_any_element(),
+        );
+        div()
+            .id("quick-actions")
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .bg(rgb(BAR))
+            .children(buttons)
+            .test_support()
+            .into_any_element()
+    }
+
+    fn preview_panel(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let Some(preview) = self.preview.clone() else {
+            return div().into_any_element();
+        };
+        let mut rows = Vec::new();
+        for edit in &preview.changes {
+            rows.push(preview_row(
+                format!("preview-change-{}", edit.index),
+                edit.label(),
+            ));
+        }
+        for edit in &preview.unchanged {
+            rows.push(preview_row(
+                format!("preview-keep-{}", edit.index),
+                edit.label(),
+            ));
+        }
+        div()
+            .id("quick-preview")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_4()
+            .py_2()
+            .bg(rgb(BAR))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        Button::new("preview-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_preview(cx))),
+                    )
+                    .child(Button::new("preview-apply").label("Apply").on_click(
+                        cx.listener(|this, _, window, cx| this.apply_preview(window, cx)),
+                    )),
+            )
+            .children(rows)
+            .test_support()
+            .into_any_element()
+    }
+
     fn layer_actions(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let layer = self.layer;
         let empty = self.keymap.layers().get(layer).is_some_and(Layer::is_empty);
@@ -916,16 +1099,9 @@ impl Editor {
             .test_support()
             .into_any_element()
     }
-}
 
-impl Render for Editor {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_search(cx);
-        let (board_w, board_h) = self.layout.extent();
-        let keys = self.key_elements(cx);
+    fn toolbar(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let layers = self.layer_elements(cx);
-        let guide = self.guide_panel(cx);
-        let layer_actions = self.layer_actions(cx);
         let path_label = self
             .path
             .file_name()
@@ -933,6 +1109,85 @@ impl Render for Editor {
             .unwrap_or("keymap")
             .to_owned();
         let status = self.status.clone();
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .bg(rgb(BAR))
+            .child(div().text_sm().flex_shrink_0().child(path_label))
+            .children(layers)
+            .child(
+                Button::new("undo")
+                    .label("Undo")
+                    .tooltip("Restore the previous keymap bytes")
+                    .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
+            )
+            .child(
+                Button::new("redo")
+                    .label("Redo")
+                    .tooltip("Put the undone keymap bytes back")
+                    .on_click(cx.listener(|this, _, window, cx| this.redo(window, cx))),
+            )
+            .child(
+                Button::new("save")
+                    .label("Save")
+                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+            )
+            .child(
+                Button::new("zoom-out")
+                    .label("Zoom out")
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom_by(1.0 / ZOOM_STEP, cx))),
+            )
+            .child(
+                Button::new("zoom-in")
+                    .label("Zoom in")
+                    .on_click(cx.listener(|this, _, _, cx| this.zoom_by(ZOOM_STEP, cx))),
+            )
+            .child(
+                Button::new("close")
+                    .label("Close")
+                    .tooltip("Close this window. A difference from disk asks first.")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.request_close(window, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("status")
+                    .role(Role::Status)
+                    .text_sm()
+                    .ml_2()
+                    .aria_label(status.clone())
+                    .child(status)
+                    .test_support(),
+            )
+            .into_any_element()
+    }
+}
+
+fn preview_row(id: String, label: String) -> gpui_kit::AnyElement {
+    div()
+        .id(SharedString::from(id))
+        .text_sm()
+        .aria_label(SharedString::from(label.clone()))
+        .child(label)
+        .test_support()
+        .into_any_element()
+}
+
+impl Render for Editor {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_search(cx);
+        let (board_w, board_h) = self.layout.extent();
+        let keys = self.key_elements(cx);
+        let guide = self.guide_panel(cx);
+        let layer_actions = self.layer_actions(cx);
+        let quick = self.quick_actions(cx);
+        let preview = self.preview_panel(cx);
+        let toolbar = self.toolbar(cx);
         let unit = self.scale * UNIT;
 
         div()
@@ -942,64 +1197,10 @@ impl Render for Editor {
             .bg(rgb(CANVAS))
             .text_color(rgb(INK))
             .children(guide)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .py_3()
-                    .bg(rgb(BAR))
-                    .child(div().text_sm().flex_shrink_0().child(path_label))
-                    .children(layers)
-                    .child(
-                        Button::new("undo")
-                            .label("Undo")
-                            .tooltip("Restore the previous keymap bytes")
-                            .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
-                    )
-                    .child(
-                        Button::new("redo")
-                            .label("Redo")
-                            .tooltip("Put the undone keymap bytes back")
-                            .on_click(cx.listener(|this, _, window, cx| this.redo(window, cx))),
-                    )
-                    .child(
-                        Button::new("save")
-                            .label("Save")
-                            .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                    )
-                    .child(
-                        Button::new("zoom-out").label("Zoom out").on_click(
-                            cx.listener(|this, _, _, cx| this.zoom_by(1.0 / ZOOM_STEP, cx)),
-                        ),
-                    )
-                    .child(
-                        Button::new("zoom-in")
-                            .label("Zoom in")
-                            .on_click(cx.listener(|this, _, _, cx| this.zoom_by(ZOOM_STEP, cx))),
-                    )
-                    .child(
-                        Button::new("close")
-                            .label("Close")
-                            .tooltip("Close this window. A difference from disk asks first.")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.request_close(window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("status")
-                            .role(Role::Status)
-                            .text_sm()
-                            .ml_2()
-                            .aria_label(status.clone())
-                            .child(status)
-                            .test_support(),
-                    ),
-            )
+            .child(toolbar)
             .child(layer_actions)
+            .child(quick)
+            .child(preview)
             .child(
                 div()
                     .id("board")
@@ -2133,6 +2334,112 @@ mod tests {
         assert!(saved.contains("homerow_mods"));
         assert!(saved.contains("#include \"macros.dtsi\""));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn colemak_preview_cancels_and_apply_undoes_in_one_step(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("quick");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("quick-fn").is_some());
+            window.click("quick-colemak", cx);
+            assert_eq!(window.find("status").label(), Some("Preview"));
+            let e = key_index(&editor, cx, "&kp E");
+            let q = key_index(&editor, cx, "&kp Q");
+            assert_eq!(
+                row_label(window, &format!("preview-change-{e}")),
+                "&kp E -> &kp F"
+            );
+            assert_eq!(
+                row_label(window, &format!("preview-keep-{q}")),
+                "&kp Q unchanged"
+            );
+            let preview = editor.read(cx).preview.clone().expect("preview");
+            assert_eq!(preview.changes.len(), 16);
+            assert_eq!(preview.unchanged.len(), 10);
+            assert!(
+                preview
+                    .changes
+                    .iter()
+                    .any(|edit| edit.label() == "&kp P -> &kp SEMI")
+            );
+            assert!(preview.unchanged.iter().any(|edit| edit.from == "&kp A"));
+            window.click("preview-cancel", cx);
+            assert!(editor.read(cx).preview.is_none());
+            assert_eq!(editor.read(cx).keymap.source(), original);
+            window.click("quick-colemak", cx);
+            window.click("preview-apply", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, e), Some("&kp F"));
+            assert!(
+                editor
+                    .read(cx)
+                    .keymap
+                    .source()
+                    .contains("#include <behaviors.dtsi>")
+            );
+            assert!(editor.read(cx).keymap.source().contains("homerow_mods"));
+            assert_eq!(editor.read(cx).history.undo_available(), 1);
+            window.click("undo", cx);
+            assert_eq!(editor.read(cx).keymap.source(), original);
+            window.click("quick-trans", cx);
+            window.click("preview-apply", cx);
+            assert!(
+                (0..editor.read(cx).keymap.layers()[0].len()).all(|index| editor
+                    .read(cx)
+                    .keymap
+                    .binding(0, index)
+                    == Some("&trans"))
+            );
+            assert_eq!(editor.read(cx).keymap.binding(1, 0), Some("&kp EQUAL"));
+            window.click("undo", cx);
+            assert_eq!(editor.read(cx).keymap.source(), original);
+        })
+        .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn function_row_is_hidden_without_fn_bindings(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let dir = std::env::temp_dir().join(format!(
+            "keyloom-nofn-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("plain.keymap");
+        std::fs::write(
+            &path,
+            "\n/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            bindings = < &kp Q >;\n        };\n    };\n};\n",
+        )
+        .expect("keymap");
+        let (handle, _) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("quick-fn").is_none());
+            assert!(window.try_find("quick-colemak").is_some());
+        })
+        .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn key_index(editor: &gpui_kit::Entity<Editor>, cx: &gpui_kit::App, binding: &str) -> usize {
+        let keymap = &editor.read(cx).keymap;
+        (0..keymap.layers()[0].len())
+            .find(|index| keymap.binding(0, *index) == Some(binding))
+            .unwrap_or_else(|| panic!("missing {binding}"))
+    }
+
+    fn row_label(window: &gpui_kit::Window, id: &str) -> String {
+        window
+            .find(gpui_kit::SharedString::from(id.to_owned()))
+            .label()
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .to_owned()
     }
 
     #[gpui_kit::test]

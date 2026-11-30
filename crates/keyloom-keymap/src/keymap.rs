@@ -209,6 +209,85 @@ impl KeymapFile {
         Ok(())
     }
 
+    /// Replace many bindings on `layer`, or leave these bytes untouched.
+    ///
+    /// Every target is checked before the file changes. A bad target, a
+    /// duplicate key, or a result that does not parse back as those bindings
+    /// keeps the previous bytes, including a key that would have succeeded.
+    pub fn replace_bindings(
+        &mut self,
+        layer: usize,
+        edits: &[(usize, &str)],
+    ) -> Result<(), EditError> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let Some(layer_spans) = self.layers.get(layer).map(|item| item.spans.clone()) else {
+            return Err(EditError::OutOfRange);
+        };
+        let mut seen = vec![false; layer_spans.len()];
+        let mut planned = Vec::with_capacity(edits.len());
+        for (index, text) in edits {
+            let text = text.trim();
+            if !acceptable_binding(text) {
+                return Err(EditError::Rejected);
+            }
+            let Some(slot) = seen.get_mut(*index) else {
+                return Err(EditError::OutOfRange);
+            };
+            if *slot {
+                return Err(EditError::Unstable);
+            }
+            *slot = true;
+            let Some(range) = layer_spans.get(*index).cloned() else {
+                return Err(EditError::OutOfRange);
+            };
+            planned.push((range, text));
+        }
+        planned.sort_by_key(|left| std::cmp::Reverse(left.0.start));
+        let mut next = self.source.clone();
+        for (range, text) in &planned {
+            next.replace_range(range.clone(), text);
+        }
+        let parsed = Self::parse(&next).map_err(|_| EditError::Unstable)?;
+        if parsed.layers.len() != self.layers.len()
+            || parsed
+                .layers
+                .get(layer)
+                .is_none_or(|item| item.len() != layer_spans.len())
+        {
+            return Err(EditError::Unstable);
+        }
+        for (index, text) in edits {
+            if parsed.binding(layer, *index) != Some(text.trim()) {
+                return Err(EditError::Unstable);
+            }
+        }
+        for (index, used) in seen.iter().enumerate() {
+            if *used {
+                continue;
+            }
+            if parsed.binding(layer, index) != self.binding(layer, index) {
+                return Err(EditError::Unstable);
+            }
+        }
+        for other in 0..self.layers.len() {
+            if other == layer {
+                continue;
+            }
+            if parsed.layers[other].len() != self.layers[other].len() {
+                return Err(EditError::Unstable);
+            }
+            for index in 0..self.layers[other].len() {
+                if parsed.binding(other, index) != self.binding(other, index) {
+                    return Err(EditError::Unstable);
+                }
+            }
+        }
+        *self = parsed;
+        Ok(())
+    }
+
     /// Copy `source`'s bindings into an empty reserved `target` and drop
     /// `status = "reserved"`. The layer node is rewritten. No node is inserted.
     /// A failed reparse leaves these bytes in place.
