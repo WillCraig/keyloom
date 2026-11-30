@@ -4,9 +4,9 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, IntoElement, ParentElement, Point, Render, Role, SharedString,
-    Styled, Subscription, TestSupportExt as _, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, rgb, size,
+    App, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding, ParentElement, Point,
+    Render, Role, SharedString, Styled, Subscription, TestSupportExt as _, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, px, rgb, size,
 };
 use keyloom_keymap::{
     EditError, EditHistory, HistoryStep, KeymapFile, ParseError, PhysicalLayout,
@@ -32,6 +32,16 @@ const GUIDE_STEPS: [&str; 4] = [
     "Save.",
 ];
 
+/// Left and Right move between keys. Undo and Redo use the platform chords.
+/// The context is the board, not an ancestor of Find or Binding, so those
+/// fields keep the caret and their own undo.
+const BOARD: &str = "Keyloom";
+
+gpui_kit::actions!(
+    keyloom,
+    [SelectPrevious, SelectNext, UndoHistory, RedoHistory]
+);
+
 struct Pick {
     binding: String,
     title: String,
@@ -51,6 +61,7 @@ pub struct Editor {
     matches: Vec<Pick>,
     status: SharedString,
     show_guide: bool,
+    focus: FocusHandle,
     _search_sub: Subscription,
 }
 
@@ -63,6 +74,8 @@ impl Editor {
         let keymap_text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         let keymap = KeymapFile::parse(&keymap_text).map_err(|error| error.to_string())?;
         let layout = load_layout(&path)?;
+        bind_board_keys(cx);
+        let focus = cx.focus_handle().tab_stop(true);
         let binding = cx.new(|cx| InputState::new(window, cx).placeholder("Binding"));
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("backspace, equals, layer"));
@@ -90,9 +103,11 @@ impl Editor {
             matches: Vec::new(),
             status: "Open".into(),
             show_guide,
+            focus,
             _search_sub: search_sub,
         };
         editor.sync_search(cx);
+        editor.focus.focus(window, cx);
         if !editor.keymap.matches_layout_len(editor.layout.len()) {
             editor.status = editor.layout_mismatch().into();
         }
@@ -162,12 +177,25 @@ impl Editor {
     }
 
     fn select_key(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_key(index, true, window, cx);
+    }
+
+    /// A click focuses Binding. A keyboard move commits the same way, then
+    /// leaves focus on the board so the next arrow still moves.
+    fn choose_key(
+        &mut self,
+        index: usize,
+        focus_field: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.keymap.binding(self.layer, index).is_none() {
             self.status = "No binding on this layer".into();
             cx.notify();
             return;
         }
         if !self.commit_field(cx) {
+            self.binding.update(cx, |state, cx| state.focus(window, cx));
             cx.notify();
             return;
         }
@@ -180,9 +208,46 @@ impl Editor {
         self.binding.update(cx, |state, cx| {
             state.set_value(SharedString::from(text), window, cx);
             state.select_all(window, cx);
-            state.focus(window, cx);
+            if focus_field {
+                state.focus(window, cx);
+            }
         });
+        if !focus_field {
+            self.focus.focus(window, cx);
+        }
         cx.notify();
+    }
+
+    fn select_previous(&mut self, _: &SelectPrevious, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_selection(false, window, cx);
+    }
+
+    fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_selection(true, window, cx);
+    }
+
+    fn undo_history(&mut self, _: &UndoHistory, window: &mut Window, cx: &mut Context<Self>) {
+        self.undo(window, cx);
+    }
+
+    fn redo_history(&mut self, _: &RedoHistory, window: &mut Window, cx: &mut Context<Self>) {
+        self.redo(window, cx);
+    }
+
+    fn move_selection(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = neighbor(&self.binding_indexes(), self.selected, forward) else {
+            self.selected = None;
+            self.status = "No binding on this layer".into();
+            cx.notify();
+            return;
+        };
+        self.choose_key(target, false, window, cx);
+    }
+
+    fn binding_indexes(&self) -> Vec<usize> {
+        (0..self.layout.len())
+            .filter(|index| self.keymap.binding(self.layer, *index).is_some())
+            .collect()
     }
 
     fn select_layer(&mut self, layer: usize, cx: &mut Context<Self>) {
@@ -586,13 +651,24 @@ impl Render for Editor {
                     ),
             )
             .child(
-                div().id("board").flex_1().overflow_y_scroll().child(
-                    div()
-                        .relative()
-                        .w(px(board_w * UNIT + PAD * 2.0))
-                        .h(px(board_h * UNIT + PAD * 2.0))
-                        .children(keys),
-                ),
+                div()
+                    .id("board")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .key_context(BOARD)
+                    .on_action(cx.listener(Self::select_previous))
+                    .on_action(cx.listener(Self::select_next))
+                    .on_action(cx.listener(Self::undo_history))
+                    .on_action(cx.listener(Self::redo_history))
+                    .test_support()
+                    .track_focus(&self.focus)
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(board_w * UNIT + PAD * 2.0))
+                            .h(px(board_h * UNIT + PAD * 2.0))
+                            .children(keys),
+                    ),
             )
             .child(self.finder(cx))
     }
@@ -611,6 +687,52 @@ fn guide_is_dismissed(keymap: &Path) -> bool {
 
 fn keys_word(count: usize) -> &'static str {
     if count == 1 { "key" } else { "keys" }
+}
+
+fn history_chords() -> (&'static str, &'static str) {
+    if cfg!(target_os = "macos") {
+        ("cmd-z", "cmd-shift-z")
+    } else {
+        ("ctrl-z", "ctrl-shift-z")
+    }
+}
+
+fn bind_board_keys(cx: &mut App) {
+    let (undo, redo) = history_chords();
+    cx.bind_keys([
+        KeyBinding::new("left", SelectPrevious, Some(BOARD)),
+        KeyBinding::new("right", SelectNext, Some(BOARD)),
+        KeyBinding::new(undo, UndoHistory, Some(BOARD)),
+        KeyBinding::new(redo, RedoHistory, Some(BOARD)),
+    ]);
+}
+
+/// The next key that has a binding. Stays put at either end. `None` when this
+/// layer has nothing to select.
+fn neighbor(indexes: &[usize], selected: Option<usize>, forward: bool) -> Option<usize> {
+    if indexes.is_empty() {
+        return None;
+    }
+    let Some(position) =
+        selected.and_then(|current| indexes.iter().position(|index| *index == current))
+    else {
+        return Some(if forward {
+            indexes[0]
+        } else {
+            indexes[indexes.len() - 1]
+        });
+    };
+    let target = if forward {
+        indexes
+            .get(position + 1)
+            .copied()
+            .unwrap_or(indexes[position])
+    } else if position == 0 {
+        indexes[0]
+    } else {
+        indexes[position - 1]
+    };
+    Some(target)
 }
 
 fn load_layout(keymap_path: &Path) -> Result<PhysicalLayout, String> {
@@ -1246,6 +1368,115 @@ mod tests {
         assert_eq!(&saved[start + to.len()..], &original[start + from.len()..]);
         assert!(saved.contains("homerow_mods"));
         assert!(saved.contains("#include \"macros.dtsi\""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn keyboard_moves_undo_and_redo_without_writing(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("keys");
+        let (handle, editor) = open_editor(cx, &path);
+        let (undo, redo) = super::history_chords();
+        let on_disk = |path: &Path| std::fs::read_to_string(path).expect("keymap");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("board").focused(), Some(true));
+            assert_eq!(editor.read(cx).selected, None);
+
+            window.press("right", cx);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            assert_eq!(window.find("binding").focused(), Some(false));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+
+            window.press("right", cx);
+            assert_eq!(editor.read(cx).selected, Some(1));
+            assert_eq!(window.find("binding").value(), Some("&kp N1"));
+            assert_eq!(on_disk(&path), original, "moving does not write");
+
+            window.press("left", cx);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            window.press("left", cx);
+            assert_eq!(editor.read(cx).selected, Some(0));
+
+            window.click("binding", cx);
+            replace_binding(window, "nope;", cx);
+            let board = editor.read(cx).focus.clone();
+            board.focus(window, cx);
+            window.press("right", cx);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(
+                window.find("status").label(),
+                Some(
+                    "Base key 0: a binding must be a behavior or a macro call, with no < > ; or newline. The file was not written."
+                )
+            );
+            assert_eq!(on_disk(&path), original);
+
+            window.click("binding", cx);
+            replace_binding(window, "&kp Q", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            window.press("right", cx);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            assert_eq!(window.find("binding").focused(), Some(true));
+
+            editor.read(cx).focus.clone().focus(window, cx);
+            window.press("right", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            assert_eq!(editor.read(cx).selected, Some(1));
+            assert_eq!(window.find("status").label(), Some("Edited"));
+            assert_eq!(on_disk(&path), original);
+
+            window.click("find-key", cx);
+            window.input("q", cx);
+            assert_eq!(window.find("find-key").value(), Some("q"));
+            assert_eq!(window.find("find-key").focused(), Some(true));
+            assert_eq!(window.find("pick-0").label(), Some("Q"));
+            window.press("right", cx);
+            assert_eq!(window.find("find-key").value(), Some("q"));
+            assert_eq!(editor.read(cx).selected, Some(1));
+            window.press(undo, cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            assert_eq!(editor.read(cx).selected, Some(1));
+            assert_eq!(window.find("find-key").focused(), Some(true));
+            assert_eq!(on_disk(&path), original);
+
+            editor.read(cx).focus.clone().focus(window, cx);
+            window.press(undo, cx);
+            assert_eq!(window.find("status").label(), Some("Undone"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(on_disk(&path), original);
+            window.press(redo, cx);
+            assert_eq!(window.find("status").label(), Some("Redone"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            assert_eq!(on_disk(&path), original);
+            window.press(undo, cx);
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+
+            assert_eq!(
+                editor.read(cx).keymap.layers()[4].display_name(),
+                Some("Red")
+            );
+            window.click("layer-4", cx);
+            assert_eq!(editor.read(cx).selected, None);
+            editor.read(cx).focus.clone().focus(window, cx);
+            window.press("right", cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some("No binding on this layer")
+            );
+            assert_eq!(editor.read(cx).selected, None);
+            assert_eq!(on_disk(&path), original);
+        })
+        .expect("window");
+
+        assert_eq!(on_disk(&path), original);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
