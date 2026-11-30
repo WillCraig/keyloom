@@ -12,6 +12,14 @@ pub fn key_label(binding: &str) -> String {
         "&bootloader" | "&sys_reset" => "Reset".to_owned(),
         "&studio_unlock" => "Studio".to_owned(),
         "&caps_word" => "Caps".to_owned(),
+        "&macro_ver" => "Ver".to_owned(),
+        "&stp" => {
+            if rest.as_slice() == ["STP_BAT"] {
+                "Bat".to_owned()
+            } else {
+                "stp".to_owned()
+            }
+        }
         "&kp" => rest
             .first()
             .map_or_else(|| "Key".to_owned(), |code| keycode_label(code)),
@@ -118,6 +126,14 @@ fn named_keycode(code: &str) -> Option<&'static str> {
         "FSLH" => "/",
         "INS" => "Ins",
         "COLON" => ":",
+        "KP_NUM" => "Num",
+        "KP_EQUAL" => "K=",
+        "KP_DIVIDE" => "K/",
+        "KP_MULTIPLY" => "K*",
+        "KP_MINUS" => "K-",
+        "KP_PLUS" => "K+",
+        "KP_ENTER" => "KEnt",
+        "KP_DOT" => "K.",
         _ => return None,
     })
 }
@@ -140,5 +156,14 @@ mod tests {
         assert_eq!(key_label("&mmv MOVE_UP"), "M↑");
         assert_eq!(key_label("&mkp LCLK"), "Lmb");
         assert_eq!(key_label("&lt 2 TAB"), "Lt 2 Tab");
+        assert_eq!(key_label("&mkp MB4"), "Mb4");
+        assert_eq!(key_label("&stp STP_BAT"), "Bat");
+        assert_eq!(key_label("&stp STP_OTHER"), "stp");
+        assert_eq!(key_label("&kp KP_PLUS"), "K+");
+        assert_eq!(key_label("&kp KP_N0"), "KP_N0");
+        assert_eq!(key_label("&macro_ver"), "Ver");
+        assert_eq!(key_label("&sys_reset"), "Reset");
+        assert_eq!(key_label("&bootloader"), "Reset");
+        assert_eq!(key_label("&msc MOVE_X(32)"), "X32");
     }
 }
