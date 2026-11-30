@@ -10,7 +10,7 @@ mod keymap;
 mod label;
 mod layout;
 
-pub use catalog::{KeyAction, search_actions};
+pub use catalog::{KeyAction, action_for_binding, search_actions};
 pub use error::{EditError, LayoutError, ParseError};
 pub use history::{EditHistory, HistoryStep};
 pub use keymap::{Directive, DirectiveKind, KeymapFile, Layer};
