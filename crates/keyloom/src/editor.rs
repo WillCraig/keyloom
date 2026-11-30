@@ -523,7 +523,7 @@ mod tests {
     use super::Editor;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{
-        AppContext as _, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
+        AppContext as _, Bounds, Point, Role, TestAppContext, WindowBounds, WindowOptions, px, size,
     };
     use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -816,6 +816,95 @@ mod tests {
         })
         .expect("window");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn search_enter_undo_redo_and_save_round_trip_the_bytes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("enter");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_open_board(window);
+            window.click("key-0", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+
+            window.click("find-key", cx);
+            window.input("q", cx);
+            assert_eq!(window.find("find-key").value(), Some("q"));
+            assert_eq!(window.find("find-key").focused(), Some(true));
+            let pick = window.find("pick-0");
+            assert!(pick.visible());
+            assert_eq!(pick.label(), Some("Q"));
+            window.press("enter", cx);
+        })
+        .expect("type the search");
+        // `PressEnter` is delivered after the window update that dispatched it.
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            assert_eq!(window.find("status").label(), Some("Edited"));
+            assert!(window.find("key-0").visible());
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+            let saved = std::fs::read_to_string(&path).expect("saved keymap");
+            assert_binding_splice(&original, &saved, "EQUAL", "Q");
+
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Undone"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp EQUAL"));
+            assert_eq!(window.find("binding").value(), Some("&kp EQUAL"));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), saved);
+
+            window.click("redo", cx);
+            assert_eq!(window.find("status").label(), Some("Redone"));
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            assert_eq!(window.find("redo").label(), Some("Redo"));
+
+            window.click("undo", cx);
+            assert_eq!(window.find("status").label(), Some("Undone"));
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+        })
+        .expect("window");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("restored keymap"),
+            original
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn assert_open_board(window: &gpui_kit::Window) {
+        let status = window.find("status");
+        assert_eq!(status.role(), Some(Role::Status));
+        assert_eq!(status.label(), Some("Open"));
+        assert!(status.visible());
+        let key = window.find("key-0");
+        assert!(key.visible());
+        assert!(key.bounds().size.width > px(0.));
+        assert!(window.find("key-75").bounds().size.width > px(0.));
+        assert!(window.try_find("key-76").is_none());
+        assert_eq!(window.find("undo").label(), Some("Undo"));
+        assert_eq!(window.find("redo").label(), Some("Redo"));
+        assert_eq!(window.find("save").label(), Some("Save"));
+        assert!(window.find("layer-0").visible());
+        assert!(window.find("find-key").visible());
+        assert!(window.find("hint").visible());
+        assert!(window.find("binding").visible());
+    }
+
+    fn assert_binding_splice(original: &str, saved: &str, from: &str, to: &str) {
+        let (start, end_before, end_after) = changed_ends(original, saved);
+        assert!(original[..start].ends_with("&kp "));
+        assert_eq!(&original[start..end_before], from);
+        assert_eq!(&saved[start..end_after], to);
+        assert!(saved.contains("#include <behaviors.dtsi>"));
+        assert!(saved.contains("#include \"macros.dtsi\""));
     }
 
     #[test]

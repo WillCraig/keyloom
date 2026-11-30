@@ -57,9 +57,8 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           gui: "true"
-      - uses: taiki-e/install-action@nextest
-      - name: nextest
-        run: cargo nextest run --cargo-profile ci --workspace --all-targets --features keyloom/test-support
+      - name: headless suite
+        run: bash script/test.sh
 
   coverage:
     name: coverage
