@@ -1,0 +1,2 @@
+s/.*mo_keymap_binding/mo/p
+s/.*hid_mouse_/mouse_/p

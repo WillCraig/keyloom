@@ -1,0 +1,56 @@
+mo_pressed: position 60 layer 2
+mouse_movement_set: Mouse movement set to 0/-1
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_movement_set: Mouse movement set to 0/-2
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_movement_set: Mouse movement set to 0/-2
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_movement_set: Mouse movement set to 0/-3
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_scroll_set: Mouse scroll set to -1/0
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_scroll_set: Mouse scroll set to -1/0
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_scroll_set: Mouse scroll set to -1/0
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_scroll_set: Mouse scroll set to -1/0
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_scroll_set: Mouse scroll set to -1/0
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_button_press: Button 2 count 1
+mouse_button_press: Mouse buttons set to 0x04
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_button_release: Button 2 count: 0
+mouse_button_release: Button 2 released
+mouse_button_release: Mouse buttons set to 0x00
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_button_press: Button 3 count 1
+mouse_button_press: Mouse buttons set to 0x08
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_button_release: Button 3 count: 0
+mouse_button_release: Button 3 released
+mouse_button_release: Mouse buttons set to 0x00
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_button_press: Button 4 count 1
+mouse_button_press: Mouse buttons set to 0x10
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mouse_button_release: Button 4 count: 0
+mouse_button_release: Button 4 released
+mouse_button_release: Mouse buttons set to 0x00
+mouse_scroll_set: Mouse scroll set to 0/0
+mouse_movement_set: Mouse movement set to 0/0
+mo_released: position 60 layer 2

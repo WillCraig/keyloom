@@ -1,0 +1,21 @@
+#include <dt-bindings/zmk/kscan_mock.h>
+#include "scenario.keymap"
+
+&kscan {
+    rows = <1>;
+    columns = <76>;
+    events = <
+        ZMK_MOCK_PRESS(0, 60, 10)
+        ZMK_MOCK_PRESS(0, 24, 100)
+        ZMK_MOCK_RELEASE(0, 24, 10)
+        ZMK_MOCK_PRESS(0, 22, 100)
+        ZMK_MOCK_RELEASE(0, 22, 10)
+        ZMK_MOCK_PRESS(0, 53, 20)
+        ZMK_MOCK_RELEASE(0, 53, 10)
+        ZMK_MOCK_PRESS(0, 40, 20)
+        ZMK_MOCK_RELEASE(0, 40, 10)
+        ZMK_MOCK_PRESS(0, 44, 20)
+        ZMK_MOCK_RELEASE(0, 44, 10)
+        ZMK_MOCK_RELEASE(0, 60, 10)
+    >;
+};
