@@ -3,7 +3,7 @@ name: apple
 on:
   pull_request:
   push:
-    branches: [main, swiftui-apple]
+    branches: [main]
 
 permissions:
   contents: read

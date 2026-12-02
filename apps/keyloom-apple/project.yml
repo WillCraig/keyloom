@@ -49,6 +49,10 @@ targets:
       base:
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST[sdk=macosx*]: "$(BUILT_PRODUCTS_DIR)/Keyloom.app/Contents/MacOS/Keyloom"
+        TEST_HOST[sdk=iphoneos*]: "$(BUILT_PRODUCTS_DIR)/Keyloom.app/Keyloom"
+        TEST_HOST[sdk=iphonesimulator*]: "$(BUILT_PRODUCTS_DIR)/Keyloom.app/Keyloom"
+        BUNDLE_LOADER: "$(TEST_HOST)"
     dependencies:
       - target: Keyloom
       - package: KeyloomCore
