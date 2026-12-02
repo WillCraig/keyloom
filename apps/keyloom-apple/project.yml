@@ -1,0 +1,80 @@
+name: Keyloom
+options:
+  bundleIdPrefix: com.willcraig
+  deploymentTarget:
+    iOS: "17.0"
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+
+packages:
+  KeyloomCore:
+    path: Packages/KeyloomCore
+
+targets:
+  Keyloom:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - Keyloom-macOS.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.willcraig.keyloom
+        PRODUCT_NAME: Keyloom
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        SUPPORTS_MACCATALYST: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: App/Keyloom-macOS.entitlements
+        CODE_SIGN_STYLE: Automatic
+      configs:
+        Debug:
+          CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]: NO
+          CODE_SIGNING_ALLOWED[sdk=macosx*]: NO
+    dependencies:
+      - package: KeyloomCore
+        product: KeyloomAppKit
+
+  KeyloomTests:
+    type: bundle.unit-test
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Packages/KeyloomCore/Tests/KeyloomAppKitTests
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Keyloom
+      - package: KeyloomCore
+        product: KeyloomAppKit
+
+  KeyloomUITests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: UITests
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Keyloom
+    dependencies:
+      - target: Keyloom
+
+schemes:
+  Keyloom:
+    build:
+      targets:
+        Keyloom: all
+        KeyloomTests: [test]
+        KeyloomUITests: [test]
+    test:
+      targets:
+        - KeyloomTests
+        - KeyloomUITests
