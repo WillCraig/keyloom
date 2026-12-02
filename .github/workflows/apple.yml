@@ -1,0 +1,63 @@
+name: apple
+
+on:
+  pull_request:
+  push:
+    branches: [main, swiftui-apple]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  apple-build-and-test:
+    name: apple (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-setup
+        with:
+          gui: "false"
+      - name: Build KeyloomFFI.xcframework (macOS, iOS, iOS Simulator)
+        run: bash script/build-xcframework.sh --profile ci --targets all
+      - name: Run SwiftPM unit tests (KeyloomAppKitTests)
+        working-directory: apps/keyloom-apple/Packages/KeyloomCore
+        run: swift test
+      - name: Generate Xcode project with XcodeGen
+        working-directory: apps/keyloom-apple
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build macOS app and tests
+        working-directory: apps/keyloom-apple
+        run: |
+          xcodebuild build-for-testing \
+            -project Keyloom.xcodeproj \
+            -scheme Keyloom \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Run macOS unit tests
+        working-directory: apps/keyloom-apple
+        run: |
+          xcodebuild test-without-building \
+            -project Keyloom.xcodeproj \
+            -scheme Keyloom \
+            -destination 'platform=macOS' \
+            -only-testing:KeyloomTests \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Build iOS/iPadOS simulator app and tests
+        working-directory: apps/keyloom-apple
+        run: |
+          xcodebuild build-for-testing \
+            -project Keyloom.xcodeproj \
+            -scheme Keyloom \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
