@@ -104,3 +104,131 @@ jobs:
             smoke.png
             smoke.png.log
           if-no-files-found: warn
+
+  firmware-build:
+    name: firmware-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout Adv360-Pro-ZMK (read-only)
+        uses: actions/checkout@v4
+        with:
+          repository: WillCraig/Adv360-Pro-ZMK
+          ref: V3.0
+          path: adv360-firmware
+          persist-credentials: false
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+      - uses: ./.github/actions/rust-setup
+      - name: Generate Keyloom firmware scenarios
+        run: |
+          cargo run --profile ci -p keyloom-keymap --example firmware_scenarios -- \
+            "$RUNNER_TEMP/firmware-scenarios"
+      - name: Cache west modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            adv360-firmware/modules/
+            adv360-firmware/tools/
+            adv360-firmware/zephyr/
+            adv360-firmware/bootloader/
+            adv360-firmware/zmk/
+          key: ${{ runner.os }}-adv360-west-${{ hashFiles('adv360-firmware/config/west.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-adv360-west-
+      - name: Build Adv360 left and right firmware (Legacy and Clique)
+        run: |
+          ADV360_WORKSPACE="$PWD/adv360-firmware" \
+          SCENARIOS_DIR="$RUNNER_TEMP/firmware-scenarios" \
+          OUT_DIR="$RUNNER_TEMP/firmware-out" \
+          COMMIT_SHA="$GITHUB_SHA" \
+          BUILD_CLIQUE=1 \
+          bash script/firmware_build.sh
+      - name: firmware-diff
+        run: |
+          SCENARIOS_DIR="$RUNNER_TEMP/firmware-scenarios" \
+          OUT_DIR="$RUNNER_TEMP/firmware-out" \
+          bash script/firmware_diff.sh
+      - name: Stage verified UF2s for gated upload
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/firmware-out/uf2
+          key: adv360-verified-uf2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+
+  firmware-behavior:
+    name: firmware-behavior
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout Adv360-Pro-ZMK (read-only)
+        uses: actions/checkout@v4
+        with:
+          repository: WillCraig/Adv360-Pro-ZMK
+          ref: V3.0
+          path: adv360-firmware
+          persist-credentials: false
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+      - uses: ./.github/actions/rust-setup
+      - name: Generate Keyloom firmware scenarios
+        run: |
+          cargo run --profile ci -p keyloom-keymap --example firmware_scenarios -- \
+            "$RUNNER_TEMP/firmware-scenarios"
+      - name: Cache west modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            adv360-firmware/modules/
+            adv360-firmware/tools/
+            adv360-firmware/zephyr/
+            adv360-firmware/bootloader/
+            adv360-firmware/zmk/
+          key: ${{ runner.os }}-adv360-west-${{ hashFiles('adv360-firmware/config/west.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-adv360-west-
+      - name: Run ZMK native behavior tests
+        run: |
+          ADV360_WORKSPACE="$PWD/adv360-firmware" \
+          SCENARIOS_DIR="$RUNNER_TEMP/firmware-scenarios" \
+          STAGE_DIR="$RUNNER_TEMP/firmware-behavior-stage" \
+          bash script/firmware_behavior.sh
+
+  firmware-artifacts:
+    name: firmware-artifacts
+    runs-on: ubuntu-latest
+    needs: [firmware-build, firmware-behavior]
+    steps:
+      - name: Compute short commit SHA
+        id: meta
+        run: echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+      - name: Restore verified UF2s
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/firmware-out/uf2
+          key: adv360-verified-uf2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          fail-on-cache-miss: true
+      - name: Verify staged UF2 files
+        env:
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          for variant in legacy clique; do
+            for scenario in stock mouse; do
+              for half in left right; do
+                f="$RUNNER_TEMP/firmware-out/uf2/${variant}/adv360-${scenario}-${variant}-${half}-${SHORT_SHA}.uf2"
+                test -s "$f"
+              done
+            done
+            ls -lh "$RUNNER_TEMP/firmware-out/uf2/${variant}/"
+          done
+      - name: Upload Legacy UF2 firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: adv360-uf2-legacy-${{ steps.meta.outputs.short_sha }}
+          path: ${{ runner.temp }}/firmware-out/uf2/legacy/
+          if-no-files-found: error
+      - name: Upload Clique UF2 firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: adv360-uf2-clique-${{ steps.meta.outputs.short_sha }}
+          path: ${{ runner.temp }}/firmware-out/uf2/clique/
+          if-no-files-found: error
