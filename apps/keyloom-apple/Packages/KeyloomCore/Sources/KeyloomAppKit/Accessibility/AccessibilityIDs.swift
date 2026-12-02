@@ -28,6 +28,11 @@ public enum AccessibilityID {
     public static let bindingApply = "binding-apply"
     public static let bindingName = "binding-name"
     public static let bindingDetail = "binding-detail"
+    public static let bindingRejectedBanner = "binding-rejected-banner"
+    public static let bindingRejectedMessage = "binding-rejected-message"
+    public static let bindingRejectedDismiss = "binding-rejected-dismiss"
+
+    public static let zoomLevel = "zoom-level"
 
     public static let modifierRow = "modifier-row"
     public static let styleTap = "style-tap"

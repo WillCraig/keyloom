@@ -30,6 +30,7 @@ public struct ZMKStudioStubSheetView: View {
                     HStack(spacing: 10) {
                         Image(systemName: audit.hasUnlockKey ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(audit.hasUnlockKey ? .green : .orange)
+                            .accessibilityHidden(true)
                         Text(audit.summary)
                             .font(.callout)
                             .accessibilityIdentifier(AccessibilityID.studioUnlockStatus)

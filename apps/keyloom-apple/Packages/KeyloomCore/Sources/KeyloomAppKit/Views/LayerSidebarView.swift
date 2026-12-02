@@ -43,7 +43,8 @@ public struct LayerSidebarView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier(AccessibilityID.layer(idx))
-                        .accessibilityLabel(title)
+                        .accessibilityLabel(layer.isReserved ? "\(title), reserved" : title)
+                        .accessibilityHint("Shows this layer's bindings on the keyboard.")
                         .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
