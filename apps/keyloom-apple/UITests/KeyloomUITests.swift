@@ -13,6 +13,7 @@ final class KeyloomUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    @MainActor
     private func launchApp(extraArguments: [String] = ["--fixture=stock"]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--uitesting", "--disable-animations", "--reset-guide"] + extraArguments
@@ -20,8 +21,10 @@ final class KeyloomUITests: XCTestCase {
         return app
     }
 
+    @MainActor
     private func waitAndActivate(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), "Missing element \(element)", file: file, line: line)
+        let found = element.waitForExistence(timeout: timeout)
+        XCTAssertTrue(found, "Missing element \(element)", file: file, line: line)
         #if os(macOS)
         element.click()
         #else
@@ -29,64 +32,75 @@ final class KeyloomUITests: XCTestCase {
         #endif
     }
 
+    @MainActor
     func testWelcomeScreenOpensStockSample() {
         let app = launchApp(extraArguments: [])
         let openSample = app.buttons["open-stock-sample"]
         waitAndActivate(openSample)
 
-        XCTAssertTrue(app.buttons["key-0"].waitForExistence(timeout: timeout))
-        XCTAssertTrue(app.buttons["key-75"].exists)
-        XCTAssertFalse(app.buttons["key-76"].exists)
+        let key0Exists = app.buttons["key-0"].waitForExistence(timeout: timeout)
+        let key75Exists = app.buttons["key-75"].exists
+        let key76Exists = app.buttons["key-76"].exists
+        XCTAssertTrue(key0Exists)
+        XCTAssertTrue(key75Exists)
+        XCTAssertFalse(key76Exists)
     }
 
+    @MainActor
     func testSelectKeySearchApplyUndoAndRedo() {
         let app = launchApp()
 
         waitAndActivate(app.buttons["key-0"])
 
         let bindingField = app.textFields["binding"]
-        XCTAssertTrue(bindingField.waitForExistence(timeout: timeout))
-        XCTAssertEqual(bindingField.value as? String, "&kp EQUAL")
+        let bindingExists = bindingField.waitForExistence(timeout: timeout)
+        let initialValue = bindingField.value as? String
+        XCTAssertTrue(bindingExists)
+        XCTAssertEqual(initialValue, "&kp EQUAL")
 
         let searchField = app.textFields["find-key"]
         waitAndActivate(searchField)
         searchField.typeText("q\r")
 
         let bindingUpdated = NSPredicate(format: "value == %@", "&kp Q")
-        expectation(for: bindingUpdated, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        let updatedExpectation = expectation(for: bindingUpdated, evaluatedWith: bindingField)
+        wait(for: [updatedExpectation], timeout: timeout)
 
         waitAndActivate(app.buttons["undo"])
         let bindingRestored = NSPredicate(format: "value == %@", "&kp EQUAL")
-        expectation(for: bindingRestored, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        let restoredExpectation = expectation(for: bindingRestored, evaluatedWith: bindingField)
+        wait(for: [restoredExpectation], timeout: timeout)
 
         waitAndActivate(app.buttons["redo"])
-        expectation(for: bindingUpdated, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        let redoneExpectation = expectation(for: bindingUpdated, evaluatedWith: bindingField)
+        wait(for: [redoneExpectation], timeout: timeout)
     }
 
+    @MainActor
     func testModifierRowAppliesAndUndoesBinding() {
         let app = launchApp()
 
         waitAndActivate(app.buttons["key-15"])
         let bindingField = app.textFields["binding"]
-        XCTAssertTrue(bindingField.waitForExistence(timeout: timeout))
-        XCTAssertEqual(bindingField.value as? String, "&kp Q")
+        let bindingExists = bindingField.waitForExistence(timeout: timeout)
+        let initialValue = bindingField.value as? String
+        XCTAssertTrue(bindingExists)
+        XCTAssertEqual(initialValue, "&kp Q")
 
         waitAndActivate(app.buttons["mod-lshft"])
         waitAndActivate(app.buttons["style-tap"])
 
         let shifted = NSPredicate(format: "value == %@", "&kp LS(Q)")
-        expectation(for: shifted, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        let shiftedExpectation = expectation(for: shifted, evaluatedWith: bindingField)
+        wait(for: [shiftedExpectation], timeout: timeout)
 
         waitAndActivate(app.buttons["undo"])
         let plain = NSPredicate(format: "value == %@", "&kp Q")
-        expectation(for: plain, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        let plainExpectation = expectation(for: plain, evaluatedWith: bindingField)
+        wait(for: [plainExpectation], timeout: timeout)
     }
 
+    @MainActor
     func testLayerFillRenameClearAndUndo() {
         let app = launchApp()
 
@@ -94,43 +108,55 @@ final class KeyloomUITests: XCTestCase {
         waitAndActivate(app.buttons["fill-from-0"])
 
         let status = app.staticTexts["status"]
-        XCTAssertTrue(status.waitForExistence(timeout: timeout))
-        XCTAssertTrue(status.label.contains("cannot be reached"))
+        let statusExists = status.waitForExistence(timeout: timeout)
+        let statusLabel = status.label
+        XCTAssertTrue(statusExists)
+        XCTAssertTrue(statusLabel.contains("cannot be reached"))
 
         let clearTrans = app.buttons["clear-trans"]
         waitAndActivate(clearTrans)
 
         waitAndActivate(app.buttons["undo"])
         waitAndActivate(app.buttons["undo"])
-        XCTAssertTrue(app.buttons["fill-from-0"].waitForExistence(timeout: timeout))
+        let fillReturned = app.buttons["fill-from-0"].waitForExistence(timeout: timeout)
+        XCTAssertTrue(fillReturned)
     }
 
+    @MainActor
     func testQuickLayoutPreviewCancelAndApply() {
         let app = launchApp()
 
         waitAndActivate(app.buttons["quick-colemak"])
-        XCTAssertTrue(app.buttons["preview-apply"].waitForExistence(timeout: timeout))
+        let previewShown = app.buttons["preview-apply"].waitForExistence(timeout: timeout)
+        XCTAssertTrue(previewShown)
         waitAndActivate(app.buttons["preview-cancel"])
-        XCTAssertFalse(app.buttons["preview-apply"].exists)
+        let previewStillVisible = app.buttons["preview-apply"].exists
+        XCTAssertFalse(previewStillVisible)
 
         waitAndActivate(app.buttons["quick-alt-gui"])
         waitAndActivate(app.buttons["preview-apply"])
-        XCTAssertTrue(app.buttons["undo"].isEnabled)
+        let undoEnabled = app.buttons["undo"].isEnabled
+        XCTAssertTrue(undoEnabled)
     }
 
+    @MainActor
     func testGuideDismissAndSheetsOpen() {
         let app = launchApp()
 
-        XCTAssertTrue(app.staticTexts["guide-step-1"].waitForExistence(timeout: timeout))
+        let guideShown = app.staticTexts["guide-step-1"].waitForExistence(timeout: timeout)
+        XCTAssertTrue(guideShown)
         waitAndActivate(app.buttons["guide-dismiss"])
-        XCTAssertFalse(app.staticTexts["guide-step-1"].exists)
+        let guideStillVisible = app.staticTexts["guide-step-1"].exists
+        XCTAssertFalse(guideStillVisible)
 
         waitAndActivate(app.buttons["flash-firmware"])
-        XCTAssertTrue(app.buttons["flash-close"].waitForExistence(timeout: timeout))
+        let flashVisible = app.buttons["flash-close"].waitForExistence(timeout: timeout)
+        XCTAssertTrue(flashVisible)
         waitAndActivate(app.buttons["flash-close"])
 
         waitAndActivate(app.buttons["studio-stub"])
-        XCTAssertTrue(app.staticTexts["studio-unlock-status"].waitForExistence(timeout: timeout))
+        let studioStatusVisible = app.staticTexts["studio-unlock-status"].waitForExistence(timeout: timeout)
+        XCTAssertTrue(studioStatusVisible)
         waitAndActivate(app.buttons["studio-close"])
     }
 }
