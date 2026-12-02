@@ -56,7 +56,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-git config --global --add safe.directory '*'
+git config --global --add safe.directory "*"
 
 if [[ ! -d .west ]]; then
   west init -l config
