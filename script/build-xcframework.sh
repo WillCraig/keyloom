@@ -65,16 +65,16 @@ esac
 host_arch="$(uname -m)"
 if [[ "$host_arch" == "arm64" ]]; then
   macos_target="aarch64-apple-darwin"
-  ios_sim_target="aarch64-apple-ios-sim"
 else
   macos_target="x86_64-apple-darwin"
-  ios_sim_target="x86_64-apple-ios"
 fi
 ios_device_target="aarch64-apple-ios"
+ios_sim_arm64_target="aarch64-apple-ios-sim"
+ios_sim_x86_64_target="x86_64-apple-ios"
 
 build_targets=("$macos_target")
 if [[ "$targets" == "all" ]]; then
-  build_targets+=("$ios_device_target" "$ios_sim_target")
+  build_targets+=("$ios_device_target" "$ios_sim_arm64_target" "$ios_sim_x86_64_target")
 elif [[ "$targets" != "macos" ]]; then
   echo "error: unsupported --targets '$targets' (expected all or macos)" >&2
   exit 2
@@ -107,13 +107,25 @@ mkdir -p "$swift_out" "$(dirname "$framework_out")"
 cp "$staging/bindings/keyloom_ffi.swift" "$swift_out/keyloom_ffi.swift"
 rm -rf "$framework_out"
 
-xcframework_args=()
-for target in "${build_targets[@]}"; do
+xcframework_args=(
+  -library "$host_lib"
+  -headers "$staging/headers"
+)
+
+if [[ "$targets" == "all" ]]; then
+  mkdir -p "$staging/ios-sim"
+  lipo -create \
+    "$root/target/$ios_sim_arm64_target/$profile_dir/libkeyloom_ffi.a" \
+    "$root/target/$ios_sim_x86_64_target/$profile_dir/libkeyloom_ffi.a" \
+    -output "$staging/ios-sim/libkeyloom_ffi.a"
+
   xcframework_args+=(
-    -library "$root/target/$target/$profile_dir/libkeyloom_ffi.a"
+    -library "$root/target/$ios_device_target/$profile_dir/libkeyloom_ffi.a"
+    -headers "$staging/headers"
+    -library "$staging/ios-sim/libkeyloom_ffi.a"
     -headers "$staging/headers"
   )
-done
+fi
 
 echo "==> Creating $framework_out"
 xcodebuild -create-xcframework \
