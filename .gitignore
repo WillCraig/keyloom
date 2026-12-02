@@ -4,3 +4,6 @@
 /smoke.png
 **/*.rs.bk
 .DS_Store
+/apps/keyloom-apple/Packages/KeyloomCore/Frameworks/
+/apps/keyloom-apple/Packages/KeyloomCore/.build/
+/apps/keyloom-apple/Keyloom.xcodeproj/
