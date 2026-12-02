@@ -21,8 +21,10 @@ public struct WelcomeView: View {
 
             VStack(spacing: 10) {
                 Image(systemName: "keyboard.fill")
-                    .font(.system(size: 52, weight: .semibold))
+                    .font(.largeTitle)
+                    .imageScale(.large)
                     .foregroundStyle(KeyloomTheme.accent)
+                    .accessibilityHidden(true)
 
                 Text("Keyloom")
                     .font(.largeTitle.weight(.bold))
@@ -45,6 +47,8 @@ public struct WelcomeView: View {
                 .foregroundStyle(KeyloomTheme.inkOnAccent)
                 .controlSize(.large)
                 .accessibilityIdentifier(AccessibilityID.openKeymap)
+                .accessibilityLabel("Open keymap")
+                .accessibilityHint("Choose a .keymap file to edit.")
 
                 HStack(spacing: 12) {
                     Button("Open Stock Adv360 Sample") {
@@ -52,18 +56,21 @@ public struct WelcomeView: View {
                     }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier(AccessibilityID.openStockSample)
+                    .accessibilityHint("Opens the bundled stock Advantage360 keymap.")
 
                     Button("Open Mouse Layer Sample") {
                         store.openBundledFixture(.mouse)
                     }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier(AccessibilityID.openMouseSample)
+                    .accessibilityHint("Opens the bundled Advantage360 keymap with mouse keys on the Fn layer.")
                 }
 
                 Button("Load Custom Board Layout (info.json)…", action: onImportLayout)
                     .buttonStyle(.borderless)
                     .foregroundStyle(KeyloomTheme.keyCapInk.opacity(0.8))
                     .accessibilityIdentifier(AccessibilityID.importLayout)
+                    .accessibilityHint("Choose an info.json layout so the canvas matches your board.")
             }
 
             Text(store.statusMessage)

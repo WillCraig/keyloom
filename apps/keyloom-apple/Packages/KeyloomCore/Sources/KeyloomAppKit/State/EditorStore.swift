@@ -81,6 +81,12 @@ public final class EditorStore {
     public private(set) var searchMatches: [FfiKeyAction] = []
     public private(set) var selectedModifiers: Set<UInt32> = []
     public private(set) var quickPreview: FfiQuickPreview?
+    /// VoiceOver label and hint for every key, rebuilt when the layer's
+    /// bindings change so hover and selection redraws stay allocation-free.
+    public private(set) var spokenKeyDescriptions: [Int: KeySpokenDescription] = [:]
+    /// Set when the raw binding field is rejected, so the inspector can show a
+    /// banner that explains why the bytes on disk did not change.
+    public private(set) var rejectedBindingMessage: String?
     public private(set) var statusMessage: String = "Open a keymap."
     public private(set) var showGuide: Bool
     public private(set) var zoomScale: CGFloat = 1.0
@@ -171,6 +177,52 @@ public final class EditorStore {
         return physicalKeys[index].legend
     }
 
+    /// Raw binding text for a key on the active layer.
+    public func bindingText(at index: Int) -> String {
+        guard let session else { return "" }
+        return session.binding(layer: UInt32(activeLayerIndex), index: UInt32(index)) ?? ""
+    }
+
+    private func spokenKeyLabel(at index: Int, binding: String) -> String {
+        var parts = ["Key \(index + 1)"]
+        let cap = keyCapLabel(at: index).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cap.isEmpty {
+            parts.append(cap)
+        }
+        if !binding.isEmpty {
+            let title = actionForBinding(binding: binding)?.title ?? binding
+            if !parts.contains(title) {
+                parts.append(title)
+            }
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private func spokenKeyHint(_ binding: String) -> String {
+        let trimmed = binding.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "No binding on this layer." }
+        return "Binding \(trimmed)"
+    }
+
+    private func rebuildSpokenKeyDescriptions() {
+        var descriptions: [Int: KeySpokenDescription] = [:]
+        descriptions.reserveCapacity(physicalKeys.count)
+        for key in physicalKeys {
+            let index = Int(key.index)
+            let binding: String
+            if isAlignedWithLayout, index < activeLayerBindings.count {
+                binding = activeLayerBindings[index]
+            } else {
+                binding = bindingText(at: index)
+            }
+            descriptions[index] = KeySpokenDescription(
+                label: spokenKeyLabel(at: index, binding: binding),
+                hint: spokenKeyHint(binding)
+            )
+        }
+        spokenKeyDescriptions = descriptions
+    }
+
     public func studioUnlockAudit() -> ZMKStudioUnlockAudit {
         guard let session else {
             return ZMKStudioUnlockAudit(unlockLocations: [])
@@ -251,6 +303,7 @@ public final class EditorStore {
             self.physicalKeys = parsedLayout.keys()
             self.layoutExtent = parsedLayout.extent()
             self.isBundledLayout = false
+            self.rebuildSpokenKeyDescriptions()
             self.statusMessage = openingStatus()
         } catch let error as KeyloomError {
             statusMessage = report(error.userMessage)
@@ -362,6 +415,7 @@ public final class EditorStore {
                 newText: bindingFieldText
             )
             syncDerivedState()
+            rejectedBindingMessage = nil
             if changed {
                 statusMessage = report("Edited")
             }
@@ -370,12 +424,18 @@ public final class EditorStore {
             if case let .Edit(kind, _) = error, kind == .outOfRange {
                 return true
             }
-            statusMessage = report("\(keyPlace(index: index)): \(error.userMessage). The file was not written.")
+            let message = report("\(keyPlace(index: index)): \(error.userMessage). The file was not written.")
+            rejectedBindingMessage = message
+            statusMessage = message
             return false
         } catch {
             statusMessage = report("\(keyPlace(index: index)): \(error.localizedDescription). The file was not written.")
             return false
         }
+    }
+
+    public func dismissRejectedBinding() {
+        rejectedBindingMessage = nil
     }
 
     public func applyFirstSearchMatch() {
@@ -703,6 +763,7 @@ public final class EditorStore {
         guard let session else {
             layers = []
             activeLayerBindings = []
+            spokenKeyDescriptions = [:]
             canUndo = false
             canRedo = false
             hasUnsavedChanges = false
@@ -713,6 +774,7 @@ public final class EditorStore {
             activeLayerIndex = max(0, layers.count - 1)
         }
         activeLayerBindings = session.layerBindings(layer: UInt32(activeLayerIndex))
+        rebuildSpokenKeyDescriptions()
         canUndo = session.undoAvailable() > 0
         canRedo = session.redoAvailable() > 0
         hasUnsavedChanges = session.hasUnsavedChanges()

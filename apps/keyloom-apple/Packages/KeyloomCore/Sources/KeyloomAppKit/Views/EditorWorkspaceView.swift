@@ -130,6 +130,8 @@ public struct EditorWorkspaceView: View {
             Text("\(Int((store.zoomScale * 100).rounded()))%")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(KeyloomTheme.keyCapInk.opacity(0.75))
+                .accessibilityIdentifier(AccessibilityID.zoomLevel)
+                .accessibilityLabel("Zoom \(Int((store.zoomScale * 100).rounded())) percent")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
@@ -146,6 +148,8 @@ public struct EditorWorkspaceView: View {
                 presentImporter(.keymap)
             }
             .accessibilityIdentifier(AccessibilityID.openKeymap)
+            .accessibilityLabel("Open keymap")
+            .accessibilityHint("Choose a .keymap file to edit.")
 
             Button("Undo", systemImage: "arrow.uturn.backward") {
                 store.undo()
@@ -153,6 +157,8 @@ public struct EditorWorkspaceView: View {
             .disabled(!store.canUndo)
             .help("Restore the previous keymap bytes")
             .accessibilityIdentifier(AccessibilityID.undo)
+            .accessibilityLabel("Undo")
+            .accessibilityHint("Restore the previous keymap bytes.")
 
             Button("Redo", systemImage: "arrow.uturn.forward") {
                 store.redo()
@@ -160,43 +166,59 @@ public struct EditorWorkspaceView: View {
             .disabled(!store.canRedo)
             .help("Put the undone keymap bytes back")
             .accessibilityIdentifier(AccessibilityID.redo)
+            .accessibilityLabel("Redo")
+            .accessibilityHint("Put the undone keymap bytes back.")
 
             Button("Save", systemImage: "square.and.arrow.down") {
                 store.save()
             }
             .accessibilityIdentifier(AccessibilityID.save)
+            .accessibilityLabel("Save")
+            .accessibilityHint("Write the edited bytes back to the keymap file.")
 
             Button("Previous Key", systemImage: "chevron.left") {
                 store.selectPreviousKey()
             }
             .accessibilityIdentifier(AccessibilityID.previousKey)
+            .accessibilityLabel("Previous key")
+            .accessibilityHint("Select the key before the current one.")
 
             Button("Next Key", systemImage: "chevron.right") {
                 store.selectNextKey()
             }
             .accessibilityIdentifier(AccessibilityID.nextKey)
+            .accessibilityLabel("Next key")
+            .accessibilityHint("Select the key after the current one.")
 
             Button("Zoom out", systemImage: "minus.magnifyingglass") {
                 store.zoomOut()
             }
             .accessibilityIdentifier(AccessibilityID.zoomOut)
+            .accessibilityLabel("Zoom out")
+            .accessibilityHint("Shrink the keyboard. The smallest zoom is 50 percent.")
 
             Button("Zoom in", systemImage: "plus.magnifyingglass") {
                 store.zoomIn()
             }
             .accessibilityIdentifier(AccessibilityID.zoomIn)
+            .accessibilityLabel("Zoom in")
+            .accessibilityHint("Enlarge the keyboard. The largest zoom is 250 percent.")
 
             Button("Flash", systemImage: "bolt.horizontal.circle") {
                 store.showFirmwareSheet = true
             }
             .help("Build via GitHub Actions and flash .uf2 to bootloader drive")
             .accessibilityIdentifier(AccessibilityID.flashFirmware)
+            .accessibilityLabel("Build and flash firmware")
+            .accessibilityHint("Build via GitHub Actions, then copy a .uf2 image to the bootloader drive.")
 
             Button("Studio", systemImage: "antenna.radiowaves.left.and.right") {
                 store.showStudioSheet = true
             }
             .help("ZMK Studio live wireless editing (Phase 2)")
             .accessibilityIdentifier(AccessibilityID.studioStub)
+            .accessibilityLabel("ZMK Studio")
+            .accessibilityHint("Inspect the Phase 2 live wireless editing design and unlock guardrail.")
         }
     }
 }
