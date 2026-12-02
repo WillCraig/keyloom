@@ -89,7 +89,7 @@ class FirmwareDiffTests(unittest.TestCase):
             [],
         )
         self.assertEqual(
-            firmware_diff.compare_kconfig(BASELINE_CFG, BASELINE_CFG, "stock"),
+            firmware_diff.compare_kconfig(BASELINE_CFG, BASELINE_CFG, scenario, "stock"),
             [],
         )
 
@@ -201,8 +201,73 @@ class FirmwareDiffTests(unittest.TestCase):
 
     def test_detects_kconfig_drift(self) -> None:
         candidate_cfg = BASELINE_CFG + "CONFIG_ZMK_STUDIO=y\n"
-        errors = firmware_diff.compare_kconfig(BASELINE_CFG, candidate_cfg, "kconfig")
+        errors = firmware_diff.compare_kconfig(BASELINE_CFG, candidate_cfg, {"id": "stock"}, "kconfig")
         self.assertEqual(errors, ["[kconfig] Kconfig added: CONFIG_ZMK_STUDIO=y"])
+
+    def test_allowed_implied_behavior_node_and_kconfig_passes(self) -> None:
+        candidate_dts = BASELINE_DTS.replace(
+            "\t\tmacro_quotes: macro_quotes {",
+            '\t\tto: to_layer {\n\t\t\tcompatible = "zmk,behavior-to-layer";\n\t\t\t#binding-cells = < 0x1 >;\n\t\t};\n\t\tmacro_quotes: macro_quotes {',
+        )
+        candidate_cfg = BASELINE_CFG + "CONFIG_DT_HAS_ZMK_BEHAVIOR_TO_LAYER_ENABLED=y\n"
+        scenario = {
+            "id": "edit-layer-ops",
+            "allowed_added_behavior_nodes": ["/behaviors/to_layer"],
+            "allowed_added_kconfig": ["CONFIG_DT_HAS_ZMK_BEHAVIOR_TO_LAYER_ENABLED=y"],
+            "layer_changes": [],
+        }
+        # Passes when newly added (e.g. right half / Legacy left)
+        self.assertEqual(
+            firmware_diff.compare_dts(BASELINE_DTS, candidate_dts, scenario, 4, "implied-add"),
+            [],
+        )
+        self.assertEqual(
+            firmware_diff.compare_kconfig(BASELINE_CFG, candidate_cfg, scenario, "implied-add"),
+            [],
+        )
+        # Also passes when already present in baseline (e.g. Clique left)
+        self.assertEqual(
+            firmware_diff.compare_dts(candidate_dts, candidate_dts, scenario, 4, "already-present"),
+            [],
+        )
+        self.assertEqual(
+            firmware_diff.compare_kconfig(candidate_cfg, candidate_cfg, scenario, "already-present"),
+            [],
+        )
+
+    def test_undeclared_behavior_node_or_non_behavior_kconfig_fails(self) -> None:
+        candidate_dts = BASELINE_DTS.replace(
+            "\t\tmacro_quotes: macro_quotes {",
+            '\t\tmt: mod_tap {\n\t\t\tcompatible = "zmk,behavior-hold-tap";\n\t\t\t#binding-cells = < 0x2 >;\n\t\t};\n\t\tmacro_quotes: macro_quotes {',
+        )
+        # Undeclared behavior node must fail
+        errors = firmware_diff.compare_dts(
+            BASELINE_DTS,
+            candidate_dts,
+            {"id": "stock", "allowed_added_behavior_nodes": ["/behaviors/to_layer"], "layer_changes": []},
+            4,
+            "undeclared-behavior",
+        )
+        self.assertTrue(any("node added outside /keymap: /behaviors/mod_tap" in e for e in errors), errors)
+
+        # Trying to whitelist a non-behavior Kconfig option in manifest must fail
+        bad_cfg_errors = firmware_diff.compare_kconfig(
+            BASELINE_CFG,
+            BASELINE_CFG + "CONFIG_ZMK_STUDIO=y\n",
+            {"id": "bad", "allowed_added_kconfig": ["CONFIG_ZMK_STUDIO=y"]},
+            "bad-manifest-kconfig",
+        )
+        self.assertTrue(any("invalid allowed_added_kconfig" in e for e in bad_cfg_errors), bad_cfg_errors)
+
+        # Trying to whitelist a non-/behaviors/ node in manifest must fail
+        bad_node_errors = firmware_diff.compare_dts(
+            BASELINE_DTS,
+            BASELINE_DTS,
+            {"id": "bad", "allowed_added_behavior_nodes": ["/soc/extra"], "layer_changes": []},
+            4,
+            "bad-manifest-node",
+        )
+        self.assertTrue(any("invalid allowed_added_behavior_nodes" in e for e in bad_node_errors), bad_node_errors)
 
 
 if __name__ == "__main__":

@@ -38,8 +38,8 @@ Stale `zmk.uf2` files are removed before each scenario, and the job fails immedi
 
 Immediately after `firmware-build`, the `firmware-diff` step (`script/firmware_diff.sh` + `script/firmware_diff.py`) parses and compares the compiled `zephyr.dts` and `.config` of every `(variant, half, scenario)` against the compiled `stock` baseline for the same variant and half:
 
-- **Zero `.config` drift**: Kconfig must be byte-for-byte identical to the baseline build.
-- **Zero drift outside `/keymap`**: Every board node, peripheral, GPIO, split transport, macro definition, and hold-tap definition outside `/keymap` must match the baseline (ignoring only compiler-assigned numeric `phandle` IDs).
+- **Zero unexpected `.config` drift**: Kconfig must match the baseline build with no removals, modifications, or unlisted additions. The only permitted additions are `CONFIG_DT_HAS_ZMK_BEHAVIOR_*_ENABLED=y` symbols derived directly from built-in ZMK `/omit-if-no-ref/` behaviors newly referenced by the edited keymap (for example, `&to` adding `CONFIG_DT_HAS_ZMK_BEHAVIOR_TO_LAYER_ENABLED=y` on non-Studio builds).
+- **Zero unexpected drift outside `/keymap`**: Every board node, peripheral, GPIO, split transport, macro definition, and existing behavior node outside `/keymap` must match the baseline (ignoring only compiler-assigned numeric `phandle` IDs). The only permitted added nodes are `/behaviors/<name>` nodes with `compatible = "zmk,behavior-*"` explicitly implied by newly referenced behaviors in the edited keymap.
 - **Exact `/keymap` changes only**: Layer count and ordering must be preserved, each active layer must have exactly 76 bindings, and only the exact layers, `display-name` / `status` properties, and binding indices listed in `manifest.json` (with their expected behavior phandles) may differ from `stock`.
 
 ### 4. Native ZMK Behavior Tests (`firmware-behavior`)

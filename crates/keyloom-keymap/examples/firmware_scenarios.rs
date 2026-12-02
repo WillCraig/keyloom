@@ -4,6 +4,7 @@
 //! Usage:
 //!   cargo run -p keyloom-keymap --example firmware_scenarios -- [output-dir]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,8 @@ struct ScenarioEntry {
     description: String,
     keymap_file: String,
     upload_uf2: bool,
+    allowed_added_behavior_nodes: Vec<String>,
+    allowed_added_kconfig: Vec<String>,
     layer_changes: Vec<LayerChange>,
 }
 
@@ -74,6 +77,83 @@ fn behavior_token(binding: &str) -> String {
         .next()
         .unwrap_or_default()
         .to_owned()
+}
+
+/// Built-in ZMK behaviors defined with `/omit-if-no-ref/` in `zmk/app/dts/behaviors/*.dtsi`.
+/// Referencing one for the first time on a non-Studio build causes Zephyr to emit its
+/// `/behaviors/<name>` node and enable its `CONFIG_DT_HAS_ZMK_BEHAVIOR_*_ENABLED=y` symbol.
+fn implied_behavior_additions(token: &str) -> Option<(&'static str, &'static str)> {
+    match token {
+        "&to" => Some((
+            "/behaviors/to_layer",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_TO_LAYER_ENABLED=y",
+        )),
+        "&mt" => Some((
+            "/behaviors/mod_tap",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_HOLD_TAP_ENABLED=y",
+        )),
+        "&lt" => Some((
+            "/behaviors/layer_tap",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_HOLD_TAP_ENABLED=y",
+        )),
+        "&sk" => Some((
+            "/behaviors/sticky_key",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_STICKY_KEY_ENABLED=y",
+        )),
+        "&sl" => Some((
+            "/behaviors/sticky_layer",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_STICKY_KEY_ENABLED=y",
+        )),
+        "&kt" => Some((
+            "/behaviors/key_toggle",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_KEY_TOGGLE_ENABLED=y",
+        )),
+        "&caps_word" => Some((
+            "/behaviors/caps_word",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_CAPS_WORD_ENABLED=y",
+        )),
+        "&key_repeat" => Some((
+            "/behaviors/key_repeat",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_KEY_REPEAT_ENABLED=y",
+        )),
+        "&gresc" => Some((
+            "/behaviors/grave_escape",
+            "CONFIG_DT_HAS_ZMK_BEHAVIOR_GRAVE_ESCAPE_ENABLED=y",
+        )),
+        _ => None,
+    }
+}
+
+fn referenced_behaviors(keymap: &KeymapFile) -> BTreeSet<String> {
+    let mut tokens = BTreeSet::new();
+    for (layer_index, layer) in keymap.layers().iter().enumerate() {
+        for index in 0..layer.len() {
+            if let Some(binding) = keymap.binding(layer_index, index) {
+                let token = behavior_token(binding);
+                if !token.is_empty() {
+                    tokens.insert(token);
+                }
+            }
+        }
+    }
+    tokens
+}
+
+fn derive_implied_additions(
+    baseline: &KeymapFile,
+    candidate: &KeymapFile,
+) -> (Vec<String>, Vec<String>) {
+    let base_tokens = referenced_behaviors(baseline);
+    let cand_tokens = referenced_behaviors(candidate);
+    let mut nodes = BTreeSet::new();
+    let mut kconfigs = BTreeSet::new();
+    for token in cand_tokens.difference(&base_tokens) {
+        if let Some((node, kconfig)) = implied_behavior_additions(token) {
+            nodes.insert(node.to_owned());
+            kconfigs.insert(kconfig.to_owned());
+        }
+    }
+    (nodes.into_iter().collect(), kconfigs.into_iter().collect())
 }
 
 fn make_binding_set(stock: &KeymapFile) -> KeymapFile {
@@ -329,12 +409,16 @@ fn generate_to(out_dir: &Path) -> Manifest {
             .write(&dest)
             .unwrap_or_else(|err| panic!("write {}: {err}", dest.display()));
 
+        let (allowed_added_behavior_nodes, allowed_added_kconfig) =
+            derive_implied_additions(baseline, &scenario.keymap);
         let layer_changes = diff_against_baseline(baseline, &scenario.keymap);
         entries.push(ScenarioEntry {
             id: scenario.id.to_owned(),
             description: scenario.description.to_owned(),
             keymap_file: filename,
             upload_uf2: scenario.upload_uf2,
+            allowed_added_behavior_nodes,
+            allowed_added_kconfig,
             layer_changes,
         });
     }
@@ -422,18 +506,38 @@ mod tests {
         assert!(layer_ops.layer_changes[1].status_changed);
         assert!(!layer_ops.layer_changes[1].expected_reserved);
         assert_eq!(layer_ops.layer_changes[1].filled_layer_bindings.len(), 76);
+        assert_eq!(
+            layer_ops.allowed_added_behavior_nodes,
+            ["/behaviors/to_layer"]
+        );
+        assert_eq!(
+            layer_ops.allowed_added_kconfig,
+            ["CONFIG_DT_HAS_ZMK_BEHAVIOR_TO_LAYER_ENABLED=y"]
+        );
 
         let hold_tap = by_id("edit-hold-tap");
         assert_eq!(hold_tap.layer_changes.len(), 1);
         assert_eq!(hold_tap.layer_changes[0].binding_changes.len(), 2);
+        assert_eq!(
+            hold_tap.allowed_added_behavior_nodes,
+            ["/behaviors/mod_tap"]
+        );
+        assert_eq!(
+            hold_tap.allowed_added_kconfig,
+            ["CONFIG_DT_HAS_ZMK_BEHAVIOR_HOLD_TAP_ENABLED=y"]
+        );
 
         let macros = by_id("edit-macros");
         assert_eq!(macros.layer_changes.len(), 1);
         assert_eq!(macros.layer_changes[0].binding_changes.len(), 3);
+        assert!(macros.allowed_added_behavior_nodes.is_empty());
+        assert!(macros.allowed_added_kconfig.is_empty());
 
         let mouse_edit = by_id("edit-mouse");
         assert_eq!(mouse_edit.layer_changes.len(), 1);
         assert_eq!(mouse_edit.layer_changes[0].binding_changes.len(), 8);
+        assert!(mouse_edit.allowed_added_behavior_nodes.is_empty());
+        assert!(mouse_edit.allowed_added_kconfig.is_empty());
 
         let _ = fs::remove_dir_all(&out_dir);
     }

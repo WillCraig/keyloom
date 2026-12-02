@@ -318,19 +318,36 @@ def parse_kconfig(text: str) -> list[str]:
     return lines
 
 
-def compare_kconfig(baseline_cfg: str, candidate_cfg: str, label: str) -> list[str]:
+ALLOWED_KCONFIG_RE = re.compile(r"^CONFIG_DT_HAS_ZMK_BEHAVIOR_[A-Z0-9_]+_ENABLED=y$")
+ALLOWED_BEHAVIOR_NODE_RE = re.compile(r"^/behaviors/[a-zA-Z0-9_@-]+$")
+
+
+def compare_kconfig(
+    baseline_cfg: str,
+    candidate_cfg: str,
+    scenario: dict,
+    label: str,
+) -> list[str]:
     base_lines = parse_kconfig(baseline_cfg)
     cand_lines = parse_kconfig(candidate_cfg)
+    allowed_added: set[str] = set()
+    errors: list[str] = []
+    for entry in scenario.get("allowed_added_kconfig", []):
+        if not ALLOWED_KCONFIG_RE.match(entry):
+            errors.append(f"[{label}] invalid allowed_added_kconfig entry in manifest: {entry!r}")
+        else:
+            allowed_added.add(entry)
     if base_lines == cand_lines:
-        return []
+        return errors
     base_set = set(base_lines)
     cand_set = set(cand_lines)
-    errors = []
     for removed in sorted(base_set - cand_set):
         errors.append(f"[{label}] Kconfig removed: {removed}")
     for added in sorted(cand_set - base_set):
-        errors.append(f"[{label}] Kconfig added: {added}")
-    if not errors:
+        if added not in allowed_added:
+            errors.append(f"[{label}] Kconfig added: {added}")
+    common_cand = [line for line in cand_lines if line in base_set]
+    if common_cand != base_lines and not (base_set - cand_set):
         errors.append(f"[{label}] Kconfig line order changed")
     return errors
 
@@ -349,14 +366,30 @@ def compare_dts(
     base_nodes = collect_nodes(base_root)
     cand_nodes = collect_nodes(cand_root)
 
-    # 1. Zero drift outside /keymap
+    allowed_added_nodes: set[str] = set()
+    for path in scenario.get("allowed_added_behavior_nodes", []):
+        if not ALLOWED_BEHAVIOR_NODE_RE.match(path):
+            errors.append(
+                f"[{label}] invalid allowed_added_behavior_nodes entry in manifest: {path!r}"
+            )
+        else:
+            allowed_added_nodes.add(path)
+
+    # 1. Zero drift outside /keymap (except explicitly implied /behaviors/* nodes)
     base_outside = {p: n for p, n in base_nodes.items() if p != "/keymap" and not p.startswith("/keymap/")}
     cand_outside = {p: n for p, n in cand_nodes.items() if p != "/keymap" and not p.startswith("/keymap/")}
 
     for path in sorted(set(base_outside) - set(cand_outside)):
         errors.append(f"[{label}] node removed outside /keymap: {path}")
     for path in sorted(set(cand_outside) - set(base_outside)):
-        errors.append(f"[{label}] node added outside /keymap: {path}")
+        if path in allowed_added_nodes:
+            compat = unquote(cand_outside[path].properties.get("compatible")) or ""
+            if not compat.startswith("zmk,behavior-"):
+                errors.append(
+                    f"[{label}] allowed behavior node {path} has non-behavior compatible={compat!r}"
+                )
+        else:
+            errors.append(f"[{label}] node added outside /keymap: {path}")
 
     for path in sorted(set(base_outside) & set(cand_outside)):
         bp = filtered_properties(base_outside[path])
@@ -543,6 +576,7 @@ def main(argv: list[str] | None = None) -> int:
         compare_kconfig(
             args.baseline_config.read_text(encoding="utf-8"),
             args.candidate_config.read_text(encoding="utf-8"),
+            scenario,
             label,
         )
     )

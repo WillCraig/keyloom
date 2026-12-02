@@ -15,6 +15,7 @@ baseline="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["bas
 scenarios="$(python3 -c 'import json,sys; print("\n".join(s["id"] for s in json.load(open(sys.argv[1]))["scenarios"]))' "$manifest")"
 
 found_variant=0
+failed=0
 for variant_dir in "$OUT_DIR/dts"/*; do
   [[ -d "$variant_dir" ]] || continue
   found_variant=1
@@ -24,18 +25,21 @@ for variant_dir in "$OUT_DIR/dts"/*; do
     base_cfg="${variant_dir}/${baseline}/${half}.config"
     if [[ ! -s "$base_dts" || ! -s "$base_cfg" ]]; then
       echo "ERROR: missing baseline files for ${variant}/${half}" >&2
-      exit 1
+      failed=1
+      continue
     fi
     while read -r scenario_id; do
       [[ -z "$scenario_id" ]] && continue
-      python3 "$root/script/firmware_diff.py" \
+      if ! python3 "$root/script/firmware_diff.py" \
         --manifest "$manifest" \
         --scenario "$scenario_id" \
         --baseline-dts "$base_dts" \
         --candidate-dts "${variant_dir}/${scenario_id}/${half}.dts" \
         --baseline-config "$base_cfg" \
         --candidate-config "${variant_dir}/${scenario_id}/${half}.config" \
-        --label "${variant}/${half}/${scenario_id}"
+        --label "${variant}/${half}/${scenario_id}"; then
+        failed=1
+      fi
     done <<< "$scenarios"
   done
 done
@@ -44,3 +48,5 @@ if [[ "$found_variant" == "0" ]]; then
   echo "ERROR: no variant directories found under $OUT_DIR/dts" >&2
   exit 1
 fi
+
+exit "$failed"
