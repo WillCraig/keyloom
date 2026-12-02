@@ -159,4 +159,123 @@ final class KeyloomUITests: XCTestCase {
         XCTAssertTrue(studioStatusVisible)
         waitAndActivate(app.buttons["studio-close"])
     }
+
+    // MARK: - Arrow-key navigation
+
+    /// Left and Right move between keys with a binding, matching the GPUI editor.
+    /// `typeKey` only exists on macOS, so the iPad target skips this journey.
+    /// Selecting a key hands focus back to the board, so the arrow that follows
+    /// keeps moving instead of being swallowed by the key's button.
+    func testArrowKeysMoveSelectionAcrossKeys() throws {
+        #if os(macOS)
+        let app = launchApp()
+
+        waitAndActivate(app.buttons["key-0"])
+        let bindingField = app.textFields["binding"]
+        XCTAssertTrue(bindingField.waitForExistence(timeout: timeout))
+        XCTAssertEqual(bindingField.value as? String, "&kp EQUAL")
+
+        app.typeKey(XCUIKeyboardKey.rightArrow, modifierFlags: [])
+        let secondKey = NSPredicate(format: "value == %@", "&kp N1")
+        expectation(for: secondKey, evaluatedWith: bindingField)
+        waitForExpectations(timeout: timeout)
+
+        app.typeKey(XCUIKeyboardKey.rightArrow, modifierFlags: [])
+        let thirdKey = NSPredicate(format: "value == %@", "&kp N2")
+        expectation(for: thirdKey, evaluatedWith: bindingField)
+        waitForExpectations(timeout: timeout)
+
+        app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [])
+        expectation(for: secondKey, evaluatedWith: bindingField)
+        waitForExpectations(timeout: timeout)
+
+        app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [])
+        let firstKey = NSPredicate(format: "value == %@", "&kp EQUAL")
+        expectation(for: firstKey, evaluatedWith: bindingField)
+        waitForExpectations(timeout: timeout)
+        #else
+        throw XCTSkip("Hardware arrow keys cannot be typed on iPadOS from XCUITest.")
+        #endif
+    }
+
+    // MARK: - Rejected raw binding banner
+
+    func testRejectedRawBindingShowsBannerAndKeepsBytes() {
+        let app = launchApp()
+
+        waitAndActivate(app.buttons["key-0"])
+        let bindingField = app.textFields["binding"]
+        XCTAssertTrue(bindingField.waitForExistence(timeout: timeout))
+        XCTAssertEqual(bindingField.value as? String, "&kp EQUAL")
+
+        // Any insertion point still yields a binding containing `;`, which the
+        // Rust splicer rejects, so this does not depend on caret placement.
+        waitAndActivate(bindingField)
+        bindingField.typeText("nope;\r")
+
+        let banner = app.staticTexts["binding-rejected-message"]
+        XCTAssertTrue(banner.waitForExistence(timeout: timeout))
+        XCTAssertTrue(banner.label.contains("Base key 0"))
+        XCTAssertTrue(banner.label.contains("The file was not written."))
+
+        let undo = app.buttons["undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: timeout))
+        XCTAssertFalse(undo.isEnabled)
+
+        waitAndActivate(app.buttons["binding-rejected-dismiss"])
+        let dismissed = NSPredicate(format: "exists == false")
+        expectation(for: dismissed, evaluatedWith: banner)
+        waitForExpectations(timeout: timeout)
+    }
+
+    // MARK: - Zoom bounds
+
+    func testZoomClampsToMinimumAndMaximum() {
+        let app = launchApp()
+
+        let zoomLevel = app.staticTexts["zoom-level"]
+        XCTAssertTrue(zoomLevel.waitForExistence(timeout: timeout))
+        XCTAssertEqual(zoomLevel.label, "Zoom 100 percent")
+
+        let zoomOut = app.buttons["zoom-out"]
+        for _ in 0..<8 {
+            waitAndActivate(zoomOut)
+        }
+        let atMinimum = NSPredicate(format: "label == %@", "Zoom 50 percent")
+        expectation(for: atMinimum, evaluatedWith: zoomLevel)
+        waitForExpectations(timeout: timeout)
+
+        let zoomIn = app.buttons["zoom-in"]
+        for _ in 0..<12 {
+            waitAndActivate(zoomIn)
+        }
+        let atMaximum = NSPredicate(format: "label == %@", "Zoom 250 percent")
+        expectation(for: atMaximum, evaluatedWith: zoomLevel)
+        waitForExpectations(timeout: timeout)
+    }
+
+    // MARK: - Mouse-key fixture
+
+    func testMouseKeyFixtureFnLayerShowsMouseBindings() {
+        let app = launchApp(extraArguments: ["--fixture=mouse"])
+
+        XCTAssertTrue(app.buttons["key-0"].waitForExistence(timeout: timeout))
+        waitAndActivate(app.buttons["layer-2"])
+
+        let scrollLeft = app.buttons["key-22"]
+        XCTAssertTrue(scrollLeft.waitForExistence(timeout: timeout))
+        XCTAssertTrue(scrollLeft.label.contains("X-64"))
+
+        XCTAssertTrue(app.buttons["key-40"].label.contains("Mb4"))
+        XCTAssertTrue(app.buttons["key-53"].label.contains("Mmb"))
+        XCTAssertTrue(app.buttons["key-71"].label.contains("Y64"))
+
+        // Selecting a key on the Fn layer reads that layer's binding, not Base.
+        waitAndActivate(app.buttons["key-0"])
+        let bindingField = app.textFields["binding"]
+        XCTAssertTrue(bindingField.waitForExistence(timeout: timeout))
+        let fnBinding = NSPredicate(format: "value == %@", "&kp F1")
+        expectation(for: fnBinding, evaluatedWith: bindingField)
+        waitForExpectations(timeout: timeout)
+    }
 }

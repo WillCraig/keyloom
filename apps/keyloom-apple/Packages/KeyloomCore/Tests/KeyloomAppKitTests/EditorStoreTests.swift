@@ -74,6 +74,41 @@ final class EditorStoreTests: XCTestCase {
         XCTAssertTrue(store.statusMessage.hasPrefix("Base key 0:"))
         XCTAssertTrue(store.statusMessage.contains("The file was not written."))
         XCTAssertEqual(store.session?.source(), before)
+
+        // The banner mirrors the status text so the UI test can read one element.
+        XCTAssertEqual(store.rejectedBindingMessage, store.statusMessage)
+        XCTAssertTrue(store.rejectedBindingMessage?.hasPrefix("Base key 0:") == true)
+
+        store.dismissRejectedBinding()
+        XCTAssertNil(store.rejectedBindingMessage)
+        XCTAssertEqual(store.session?.source(), before)
+
+        // A later accepted edit clears a stale banner.
+        store.bindingFieldText = "nope;"
+        XCTAssertFalse(store.commitBindingField())
+        store.bindingFieldText = "&kp Q"
+        XCTAssertTrue(store.commitBindingField())
+        XCTAssertNil(store.rejectedBindingMessage)
+        XCTAssertTrue(store.statusMessage.contains("Edited"))
+    }
+
+    func testSpokenKeyDescriptionsCoverEveryKey() {
+        let store = makeStore(fixture: .stock)
+        XCTAssertEqual(store.spokenKeyDescriptions.count, store.physicalKeys.count)
+
+        let first = try! XCTUnwrap(store.spokenKeyDescriptions[0])
+        XCTAssertTrue(first.label.contains("Key 1"))
+        XCTAssertEqual(first.hint, "Binding &kp EQUAL")
+
+        // The descriptions follow the layer, not just the base bindings.
+        store.selectLayer(2)
+        let fnFirst = try! XCTUnwrap(store.spokenKeyDescriptions[0])
+        XCTAssertEqual(fnFirst.hint, "Binding &kp F1")
+
+        // A layer with no bindings still names each key.
+        store.selectLayer(4)
+        let reserved = try! XCTUnwrap(store.spokenKeyDescriptions[0])
+        XCTAssertFalse(reserved.label.isEmpty)
     }
 
     func testModifierRowTapStickyHoldAndFallback() {

@@ -1,3 +1,4 @@
+import Accessibility
 import KeyloomFFI
 import SwiftUI
 
@@ -18,6 +19,10 @@ public struct KeyInspectorView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let rejected = store.rejectedBindingMessage {
+                rejectedBindingBanner(rejected)
+            }
+
             // Plain-language action search
             HStack(spacing: 12) {
                 Text("Find")
@@ -110,7 +115,7 @@ public struct KeyInspectorView: View {
 
                 TextField("Binding", text: $store.bindingFieldText)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
+                    .font(.body.monospaced())
                     .frame(maxWidth: 340)
                     .focused($focusedField, equals: .binding)
                     .onSubmit {
@@ -119,6 +124,7 @@ public struct KeyInspectorView: View {
                     .modifier(NoAutocapitalizationModifier())
                     .accessibilityIdentifier(AccessibilityID.binding)
                     .accessibilityLabel("Binding")
+                    .accessibilityHint("Raw ZMK behavior. Press Return to apply it to the selected key.")
 
                 Button("Apply") {
                     _ = store.commitBindingField()
@@ -126,6 +132,8 @@ public struct KeyInspectorView: View {
                 .buttonStyle(.bordered)
                 .disabled(store.selectedKeyIndex == nil)
                 .accessibilityIdentifier(AccessibilityID.bindingApply)
+                .accessibilityLabel("Apply binding")
+                .accessibilityHint("Writes the raw binding to the selected key, or explains why it was rejected.")
 
                 if let action = store.currentBindingAction {
                     Text(action.title)
@@ -151,6 +159,54 @@ public struct KeyInspectorView: View {
         .onChange(of: store.searchFocusToken) { _, _ in
             focusedField = .search
         }
+        .onChange(of: store.rejectedBindingMessage) { _, message in
+            // The banner is visible text; the announcement makes VoiceOver read
+            // the rejection immediately instead of waiting for the status bar.
+            guard let message else { return }
+            AccessibilityNotification.Announcement(message).post()
+        }
+    }
+
+    /// Banner for a rejected raw binding. The bytes on disk stay untouched, so
+    /// the message names the key and says the file was not written.
+    private func rejectedBindingBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(KeyloomTheme.keyCapInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(AccessibilityID.bindingRejectedMessage)
+                .accessibilityLabel(message)
+
+            Spacer(minLength: 8)
+
+            Button {
+                store.dismissRejectedBinding()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(KeyloomTheme.keyCapInk.opacity(0.7))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(AccessibilityID.bindingRejectedDismiss)
+            .accessibilityLabel("Dismiss binding warning")
+            .accessibilityHint("Hides this message. The keymap on disk is unchanged.")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.orange.opacity(0.16))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.orange.opacity(0.5), lineWidth: 1)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.bindingRejectedBanner)
     }
 }
 
