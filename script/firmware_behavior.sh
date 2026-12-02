@@ -27,6 +27,11 @@ cp -R "$root/tests/firmware-behavior" "$STAGE_DIR/tests/firmware-behavior"
 
 for case_dir in "$STAGE_DIR/tests/firmware-behavior"/*; do
   [[ -d "$case_dir" && -f "$case_dir/scenario.txt" ]] || continue
+  snapshot="$case_dir/keycode_events.snapshot"
+  if [[ -f "$snapshot" ]] && grep -En '0x[0-9A-Fa-f]*[a-f]' "$snapshot" >&2; then
+    echo "ERROR: non-canonical lowercase hex in $(basename "$case_dir")/keycode_events.snapshot (use uppercase 0xXX)" >&2
+    exit 1
+  fi
   scenario_id="$(tr -d '[:space:]' < "$case_dir/scenario.txt")"
   src_keymap="$SCENARIOS_DIR/${scenario_id}.keymap"
   if [[ ! -f "$src_keymap" ]]; then

@@ -1,1 +1,2 @@
+s/0x\([0-9a-fA-F][0-9a-fA-F]*\)/0x\U\1\E/g
 s/.*hid_listener_keycode/kp/p
