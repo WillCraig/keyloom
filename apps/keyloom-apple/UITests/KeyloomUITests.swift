@@ -160,53 +160,85 @@ final class KeyloomUITests: XCTestCase {
         waitAndActivate(app.buttons["studio-close"])
     }
 
+    /// Waits for `element`'s value to become `value`, or fails the current test.
+    ///
+    /// The expectation is built and awaited in one `@MainActor` call so nothing
+    /// crosses an isolation boundary; bare `waitForExpectations` would send
+    /// `self`, which Swift 6 rejects as non-`Sendable`.
+    @MainActor
+    private func waitForValue(
+        _ value: String,
+        of element: XCUIElement,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let matched = NSPredicate(format: "value == %@", value)
+        let settled = expectation(for: matched, evaluatedWith: element)
+        wait(for: [settled], timeout: timeout)
+        XCTAssertEqual(element.value as? String, value, file: file, line: line)
+    }
+
+    /// Waits for `element`'s label to become `label`, or fails the current test.
+    @MainActor
+    private func waitForLabel(
+        _ label: String,
+        of element: XCUIElement,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let matched = NSPredicate(format: "label == %@", label)
+        let settled = expectation(for: matched, evaluatedWith: element)
+        wait(for: [settled], timeout: timeout)
+        XCTAssertEqual(element.label, label, file: file, line: line)
+    }
+
     // MARK: - Arrow-key navigation
 
     /// Left and Right move between keys with a binding, matching the GPUI editor.
-    /// `typeKey` only exists on macOS, so the iPad target skips this journey.
     /// Selecting a key hands focus back to the board, so the arrow that follows
     /// keeps moving instead of being swallowed by the key's button.
+    @MainActor
     func testArrowKeysMoveSelectionAcrossKeys() throws {
         #if os(macOS)
         let app = launchApp()
 
         waitAndActivate(app.buttons["key-0"])
         let bindingField = app.textFields["binding"]
-        XCTAssertTrue(bindingField.waitForExistence(timeout: timeout))
-        XCTAssertEqual(bindingField.value as? String, "&kp EQUAL")
+        let bindingExists = bindingField.waitForExistence(timeout: timeout)
+        let initialValue = bindingField.value as? String
+        XCTAssertTrue(bindingExists)
+        XCTAssertEqual(initialValue, "&kp EQUAL")
 
         app.typeKey(XCUIKeyboardKey.rightArrow, modifierFlags: [])
-        let secondKey = NSPredicate(format: "value == %@", "&kp N1")
-        expectation(for: secondKey, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        waitForValue("&kp N1", of: bindingField)
 
         app.typeKey(XCUIKeyboardKey.rightArrow, modifierFlags: [])
-        let thirdKey = NSPredicate(format: "value == %@", "&kp N2")
-        expectation(for: thirdKey, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        waitForValue("&kp N2", of: bindingField)
 
         app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [])
-        expectation(for: secondKey, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        waitForValue("&kp N1", of: bindingField)
 
         app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [])
-        let firstKey = NSPredicate(format: "value == %@", "&kp EQUAL")
-        expectation(for: firstKey, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        waitForValue("&kp EQUAL", of: bindingField)
         #else
+        // XCUIKeyboardKey and typeKey(_:modifierFlags:) are macOS/Catalyst only,
+        // so an iPadOS test target has no supported way to send an arrow key.
         throw XCTSkip("Hardware arrow keys cannot be typed on iPadOS from XCUITest.")
         #endif
     }
 
     // MARK: - Rejected raw binding banner
 
+    @MainActor
     func testRejectedRawBindingShowsBannerAndKeepsBytes() {
         let app = launchApp()
 
         waitAndActivate(app.buttons["key-0"])
         let bindingField = app.textFields["binding"]
-        XCTAssertTrue(bindingField.waitForExistence(timeout: timeout))
-        XCTAssertEqual(bindingField.value as? String, "&kp EQUAL")
+        let bindingExists = bindingField.waitForExistence(timeout: timeout)
+        let initialValue = bindingField.value as? String
+        XCTAssertTrue(bindingExists)
+        XCTAssertEqual(initialValue, "&kp EQUAL")
 
         // Any insertion point still yields a binding containing `;`, which the
         // Rust splicer rejects, so this does not depend on caret placement.
@@ -214,57 +246,64 @@ final class KeyloomUITests: XCTestCase {
         bindingField.typeText("nope;\r")
 
         let banner = app.staticTexts["binding-rejected-message"]
-        XCTAssertTrue(banner.waitForExistence(timeout: timeout))
-        XCTAssertTrue(banner.label.contains("Base key 0"))
-        XCTAssertTrue(banner.label.contains("The file was not written."))
+        let bannerExists = banner.waitForExistence(timeout: timeout)
+        let bannerLabel = banner.label
+        XCTAssertTrue(bannerExists)
+        XCTAssertTrue(bannerLabel.contains("Base key 0"))
+        XCTAssertTrue(bannerLabel.contains("The file was not written."))
 
         let undo = app.buttons["undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: timeout))
-        XCTAssertFalse(undo.isEnabled)
+        let undoExists = undo.waitForExistence(timeout: timeout)
+        let undoEnabled = undo.isEnabled
+        XCTAssertTrue(undoExists)
+        XCTAssertFalse(undoEnabled)
 
         waitAndActivate(app.buttons["binding-rejected-dismiss"])
         let dismissed = NSPredicate(format: "exists == false")
-        expectation(for: dismissed, evaluatedWith: banner)
-        waitForExpectations(timeout: timeout)
+        let dismissal = expectation(for: dismissed, evaluatedWith: banner)
+        wait(for: [dismissal], timeout: timeout)
     }
 
     // MARK: - Zoom bounds
 
+    @MainActor
     func testZoomClampsToMinimumAndMaximum() {
         let app = launchApp()
 
         let zoomLevel = app.staticTexts["zoom-level"]
-        XCTAssertTrue(zoomLevel.waitForExistence(timeout: timeout))
-        XCTAssertEqual(zoomLevel.label, "Zoom 100 percent")
+        let zoomExists = zoomLevel.waitForExistence(timeout: timeout)
+        let initialLabel = zoomLevel.label
+        XCTAssertTrue(zoomExists)
+        XCTAssertEqual(initialLabel, "Zoom 100 percent")
 
         let zoomOut = app.buttons["zoom-out"]
         for _ in 0..<8 {
             waitAndActivate(zoomOut)
         }
-        let atMinimum = NSPredicate(format: "label == %@", "Zoom 50 percent")
-        expectation(for: atMinimum, evaluatedWith: zoomLevel)
-        waitForExpectations(timeout: timeout)
+        waitForLabel("Zoom 50 percent", of: zoomLevel)
 
         let zoomIn = app.buttons["zoom-in"]
         for _ in 0..<12 {
             waitAndActivate(zoomIn)
         }
-        let atMaximum = NSPredicate(format: "label == %@", "Zoom 250 percent")
-        expectation(for: atMaximum, evaluatedWith: zoomLevel)
-        waitForExpectations(timeout: timeout)
+        waitForLabel("Zoom 250 percent", of: zoomLevel)
     }
 
     // MARK: - Mouse-key fixture
 
+    @MainActor
     func testMouseKeyFixtureFnLayerShowsMouseBindings() {
         let app = launchApp(extraArguments: ["--fixture=mouse"])
 
-        XCTAssertTrue(app.buttons["key-0"].waitForExistence(timeout: timeout))
+        let firstKeyExists = app.buttons["key-0"].waitForExistence(timeout: timeout)
+        XCTAssertTrue(firstKeyExists)
         waitAndActivate(app.buttons["layer-2"])
 
         let scrollLeft = app.buttons["key-22"]
-        XCTAssertTrue(scrollLeft.waitForExistence(timeout: timeout))
-        XCTAssertTrue(scrollLeft.label.contains("X-64"))
+        let scrollLeftExists = scrollLeft.waitForExistence(timeout: timeout)
+        let scrollLeftLabel = scrollLeft.label
+        XCTAssertTrue(scrollLeftExists)
+        XCTAssertTrue(scrollLeftLabel.contains("X-64"))
 
         XCTAssertTrue(app.buttons["key-40"].label.contains("Mb4"))
         XCTAssertTrue(app.buttons["key-53"].label.contains("Mmb"))
@@ -273,9 +312,8 @@ final class KeyloomUITests: XCTestCase {
         // Selecting a key on the Fn layer reads that layer's binding, not Base.
         waitAndActivate(app.buttons["key-0"])
         let bindingField = app.textFields["binding"]
-        XCTAssertTrue(bindingField.waitForExistence(timeout: timeout))
-        let fnBinding = NSPredicate(format: "value == %@", "&kp F1")
-        expectation(for: fnBinding, evaluatedWith: bindingField)
-        waitForExpectations(timeout: timeout)
+        let bindingExists = bindingField.waitForExistence(timeout: timeout)
+        XCTAssertTrue(bindingExists)
+        waitForValue("&kp F1", of: bindingField)
     }
 }
