@@ -6,8 +6,25 @@ extend-exclude = [
     "Cargo.lock",
     "*.snap",
     "docs/",
+    "apps/keyloom-apple/Packages/KeyloomCore/Sources/KeyloomFFI/keyloom_ffi.swift",
 ]
 
 [default.extend-words]
 keyloom = "keyloom"
 keymap = "keymap"
+uniffi = "uniffi"
+xcframework = "xcframework"
+xcodegen = "xcodegen"
+xcuitest = "xcuitest"
+xcuitests = "xcuitests"
+uf2 = "uf2"
+lshft = "lshft"
+rshft = "rshft"
+lctrl = "lctrl"
+rctrl = "rctrl"
+lalt = "lalt"
+ralt = "ralt"
+lgui = "lgui"
+rgui = "rgui"
+adv360 = "adv360"
+adv360pro = "adv360pro"

@@ -14,6 +14,7 @@ use crate::picture;
 
 const USAGE: &str = "\
 usage:
+  keyloom
   keyloom <file.keymap>
   keyloom inspect <file.keymap>
   keyloom get <file.keymap> --layer <n> --key <pos|name>
@@ -27,6 +28,8 @@ Flags --json and --dry-run can sit anywhere. A numeric --key is a position.
 ";
 
 pub enum Launch {
+    /// Open the window and ask for a keymap path.
+    Ask,
     Gui(PathBuf),
     Finished {
         code: i32,
@@ -86,7 +89,10 @@ pub fn launch(args: &[String]) -> Launch {
         return finish(json, Ok(help_report()));
     }
     if rest.is_empty() {
-        return finish(json, Err(usage("a keymap path or a command is required")));
+        if json {
+            return finish(json, Err(usage("a keymap path or a command is required")));
+        }
+        return Launch::Ask;
     }
     match parse(&rest) {
         Ok(Command::Gui(path)) => Launch::Gui(path),

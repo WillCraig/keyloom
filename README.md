@@ -1,8 +1,10 @@
 # keyloom
 
-Native desktop editor for ZMK `.keymap` files. The first board is the Kinesis Advantage360 Pro.
+Native editor for ZMK `.keymap` files. The first board is the Kinesis Advantage360 Pro.
 
-Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and saves a binding by splicing that span. The rest of the file, including comments and `#include` lines, stays byte for byte. Live ZMK Studio, GitHub firmware builds, and `keymap.json` sync are later milestones and are not in this tree.
+Keyloom is moving to a native multiplatform Apple SwiftUI app for iPad and Mac (`apps/keyloom-apple`), powered by the byte-preserving Rust core in `crates/keyloom-keymap` through a UniFFI XCFramework bridge (`crates/keyloom-ffi`). The Linux Rust/GPUI version is preserved on the `linux` branch. See [`ROADMAP.md`](ROADMAP.md) for the full architecture, milestone plan, and current status.
+
+Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and saves a binding by splicing that span. The rest of the file, including comments and `#include` lines, stays byte for byte. Live ZMK Studio over CoreBluetooth is designed for Phase 2 (stubbed in `apps/keyloom-apple`), while firmware building via GitHub Actions and `.uf2` bootloader flashing are scaffolded in the Apple app.
 
 ## Build
 
@@ -13,9 +15,9 @@ script/linux-gui-deps.sh
 cargo run -p keyloom -- path/to/file.keymap
 ```
 
-Put `info.json` next to the keymap. If it is absent, keyloom uses the bundled Adv360 layout. The window title is `keyloom`. Undo and Redo put an earlier copy of the keymap back. Save writes that copy. An edit still changes one binding span.
+Put `info.json` next to the keymap. If it is absent, keyloom draws the bundled Adv360 layout and the status says so. A matching key count is not a confirmed board. The window title is `keyloom`. Undo and Redo put an earlier copy of the keymap back. Save writes that copy. An edit still changes one binding span. Zoom scales the board. Closing asks before discarding bytes that differ from the file on disk.
 
-The same binary answers file commands for scripts and agents. `keyloom inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` share the keymap crate with the window. `set` splices one binding. `--dry-run` prints the result and does not write. `--json` prints one JSON document. Exit 0 is success, 1 is a keymap or file error, and 2 is a bad command line. `skills/keyloom/SKILL.md` is the agent skill. A path with no subcommand still opens the window.
+The same binary answers file commands for scripts and agents. `keyloom inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` share the keymap crate with the window. `set` splices one binding. `--dry-run` prints the result and does not write. `--json` prints one JSON document. Exit 0 is success, 1 is a keymap or file error, and 2 is a bad command line. `skills/keyloom/SKILL.md` is the agent skill. Bare `keyloom` opens the window and asks for a path. A path with no subcommand opens that file. `keyloom --json` with no command exits 2.
 
 ![Adv360 keymap open in keyloom](docs/open.png)
 
@@ -23,17 +25,26 @@ The same binary answers file commands for scripts and agents. `keyloom inspect`,
 
 ## Tests
 
+The inner loop is one headless command. It does not open a window and it does not start Xvfb:
+
+```sh
+bash script/test.sh
+```
+
+That runs `cargo test --workspace --all-targets --features keyloom/test-support`. On GitHub Actions (`CI=true`) it adds `--profile ci`. Set `KEYLOOM_PROFILE=ci` or `KEYLOOM_PROFILE=dev` to force a profile. Pass extra cargo arguments after the script name, for example `bash script/test.sh search_enter`.
+
+Lint and coverage stay separate:
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --features keyloom/test-support -- -D warnings
-cargo nextest run --workspace --all-targets --features keyloom/test-support
 bash script/coverage.sh
 ```
 
-`keyloom-keymap` is the byte-stable parser. Its tests are unit cases, `proptest` splice round-trips, `insta` snapshots, and golden files under `fixtures/`. `keyloom` has GPUI tests that open a temp keymap, select a key, replace or search for a binding, undo, and save. `script/smoke.sh` launches the real binary under an X server and checks that the screenshot contains the keycaps.
+`keyloom-keymap` is the byte-stable parser. Its tests are unit cases, `proptest` splice round-trips on the stock and mouse fixtures, bounded fuzz (arbitrary bytes, mutated fixtures, and truncated prefixes), `insta` snapshots, and the files under `fixtures/`. `keyloom` drives the editor through GPUI's test platform: open a keymap, select a key, search, press Enter, undo, redo, and save, then checks the view and the saved bytes. The same command snapshots CLI JSON, golden SVG and PNG renders, and runs `set`, `diff`, and `validate` against the stock and mouse keymaps. `skills/keyloom/SKILL.md` is checked against `keyloom help` and those commands.
 
-The weekly fuzz workflow runs `cargo fuzz` against the parser for two minutes. It is not a pull-request check.
+`script/smoke.sh` is the one test that needs a display. It launches the real binary under Xvfb and checks that the screenshot contains the keycaps. The weekly fuzz workflow runs `cargo fuzz` against the parser for two minutes. It is not a pull-request check. How GPUI testing maps onto this suite is in `docs/headless-testing.md`. `AGENTS.md` is the loop for an agent changing the code.
 
 ## Branch protection
 
@@ -42,8 +53,8 @@ This repository is public, so GitHub-hosted minutes are free. Required checks, a
 | Check | What it runs |
 | --- | --- |
 | `ci / lint` | `cargo fmt --check`, clippy `--profile ci` `-D warnings` (pedantic, with the allows in `Cargo.toml`), `cargo deny`, `cargo machete`, `typos`, `actionlint` |
-| `ci / test (ubuntu-latest)` | `cargo nextest --cargo-profile ci` for the library and the GPUI interaction test |
-| `ci / test (macos-latest)` | the same nextest suite |
+| `ci / test (ubuntu-latest)` | `bash script/test.sh` on a GitHub-hosted runner, with no display. Linux libraries are installed so GPUI can link. Xvfb is not started |
+| `ci / test (macos-latest)` | the same headless suite, so the editor links and runs against AppKit |
 | `ci / coverage` | `cargo llvm-cov --profile ci` for the workspace. The job fails when `keyloom-keymap` line coverage drops below `coverage-floor.txt`. The first measurement was 85.99% (448 of 521 lines). The floor is 85, that percentage rounded down. The lcov file is uploaded. |
 | `ci / smoke` | `--profile ci` binary under Xvfb, screenshot artifact, keycap pixel check |
 

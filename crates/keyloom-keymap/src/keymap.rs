@@ -35,6 +35,41 @@ pub struct Layer {
     display_name: Option<String>,
     reserved: bool,
     spans: Vec<Range<usize>>,
+    node: Range<usize>,
+    display_value: Option<Range<usize>>,
+    status_property: Option<Range<usize>>,
+    bindings_property: Option<Range<usize>>,
+}
+
+/// What a cleared layer's bindings become.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlankBinding {
+    /// `&trans`, so the key falls through to the layer below.
+    Trans,
+    /// `&none`, so the key sends nothing.
+    None,
+}
+
+/// Whether the edited layer can be entered from layer 0 and can get back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayerNotice {
+    pub reachable_from_base: bool,
+    pub returns_to_base: bool,
+}
+
+impl LayerNotice {
+    /// A warning for the status line. `None` means the edit needs no warning.
+    #[must_use]
+    pub fn warning(self) -> Option<&'static str> {
+        match (self.reachable_from_base, self.returns_to_base) {
+            (true, true) => None,
+            (false, true) => Some("This layer cannot be reached from the base layer."),
+            (true, false) => Some("There is no path back to the base layer."),
+            (false, false) => {
+                Some("This layer cannot be reached from the base layer, and there is no path back.")
+            }
+        }
+    }
 }
 
 impl Layer {
@@ -141,15 +176,15 @@ impl KeymapFile {
         new_text: &str,
     ) -> Result<(), EditError> {
         let new_text = new_text.trim();
-        if !acceptable_binding(new_text) {
-            return Err(EditError::Rejected);
-        }
         let range = self
             .layers
             .get(layer)
             .and_then(|item| item.spans.get(index))
             .cloned()
             .ok_or(EditError::OutOfRange)?;
+        if !acceptable_binding(new_text) {
+            return Err(EditError::Rejected);
+        }
         if self.source.get(range.clone()) == Some(new_text) {
             return Ok(());
         }
@@ -174,8 +209,232 @@ impl KeymapFile {
         Ok(())
     }
 
+    /// Replace many bindings on `layer`, or leave these bytes untouched.
+    ///
+    /// Every target is checked before the file changes. A bad target, a
+    /// duplicate key, or a result that does not parse back as those bindings
+    /// keeps the previous bytes, including a key that would have succeeded.
+    pub fn replace_bindings(
+        &mut self,
+        layer: usize,
+        edits: &[(usize, &str)],
+    ) -> Result<(), EditError> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let Some(layer_spans) = self.layers.get(layer).map(|item| item.spans.clone()) else {
+            return Err(EditError::OutOfRange);
+        };
+        let mut seen = vec![false; layer_spans.len()];
+        let mut planned = Vec::with_capacity(edits.len());
+        for (index, text) in edits {
+            let text = text.trim();
+            if !acceptable_binding(text) {
+                return Err(EditError::Rejected);
+            }
+            let Some(slot) = seen.get_mut(*index) else {
+                return Err(EditError::OutOfRange);
+            };
+            if *slot {
+                return Err(EditError::Unstable);
+            }
+            *slot = true;
+            let Some(range) = layer_spans.get(*index).cloned() else {
+                return Err(EditError::OutOfRange);
+            };
+            planned.push((range, text));
+        }
+        planned.sort_by_key(|left| std::cmp::Reverse(left.0.start));
+        let mut next = self.source.clone();
+        for (range, text) in &planned {
+            next.replace_range(range.clone(), text);
+        }
+        let parsed = Self::parse(&next).map_err(|_| EditError::Unstable)?;
+        if parsed.layers.len() != self.layers.len()
+            || parsed
+                .layers
+                .get(layer)
+                .is_none_or(|item| item.len() != layer_spans.len())
+        {
+            return Err(EditError::Unstable);
+        }
+        for (index, text) in edits {
+            if parsed.binding(layer, *index) != Some(text.trim()) {
+                return Err(EditError::Unstable);
+            }
+        }
+        for (index, used) in seen.iter().enumerate() {
+            if *used {
+                continue;
+            }
+            if parsed.binding(layer, index) != self.binding(layer, index) {
+                return Err(EditError::Unstable);
+            }
+        }
+        for other in 0..self.layers.len() {
+            if other == layer {
+                continue;
+            }
+            if parsed.layers[other].len() != self.layers[other].len() {
+                return Err(EditError::Unstable);
+            }
+            for index in 0..self.layers[other].len() {
+                if parsed.binding(other, index) != self.binding(other, index) {
+                    return Err(EditError::Unstable);
+                }
+            }
+        }
+        *self = parsed;
+        Ok(())
+    }
+
+    /// Copy `source`'s bindings into an empty reserved `target` and drop
+    /// `status = "reserved"`. The layer node is rewritten. No node is inserted.
+    /// A failed reparse leaves these bytes in place.
+    pub fn fill_layer(&mut self, target: usize, source: usize) -> Result<LayerNotice, EditError> {
+        if target >= self.layers.len() || source >= self.layers.len() {
+            return Err(EditError::OutOfRange);
+        }
+        if target == source || !self.layers[target].is_empty() || self.layers[source].is_empty() {
+            return Err(EditError::Unavailable);
+        }
+        let Some(bindings_property) = self.layers[source].bindings_property.clone() else {
+            return Err(EditError::Unavailable);
+        };
+        let node = self.layers[target].node.clone();
+        let status = self.layers[target].status_property.clone();
+        let names = self.layer_names();
+        let copied = (0..self.layers[source].len())
+            .map(|index| self.binding(source, index).unwrap_or("").to_owned())
+            .collect::<Vec<_>>();
+        let mut node_text = self.source[node.clone()].to_owned();
+        if let Some(status) = status
+            && status.start >= node.start
+            && status.end <= node.end
+        {
+            let start = status.start - node.start;
+            let end = status.end - node.start;
+            node_text.replace_range(start..end, "");
+        }
+        let bindings = indented_property(&self.source, &bindings_property);
+        let Some(new_node) = insert_before_close(&node_text, &bindings) else {
+            return Err(EditError::Unstable);
+        };
+        let next = splice_range(&self.source, &node, &new_node);
+        self.commit_splice(&next, node, |parsed| {
+            same_names(parsed, &names)
+                && parsed.layers.get(target).is_some_and(|layer| {
+                    !layer.is_reserved()
+                        && layer.len() == copied.len()
+                        && copied.iter().enumerate().all(|(index, binding)| {
+                            parsed.binding(target, index) == Some(binding.as_str())
+                        })
+                })
+        })?;
+        Ok(layer_notice(self, target))
+    }
+
+    /// Replace the display-name value. Bytes outside that value stay.
+    pub fn rename_layer(&mut self, layer: usize, display_name: &str) -> Result<(), EditError> {
+        let display_name = display_name.trim();
+        if display_name.is_empty()
+            || display_name.contains(['"', '\\', '\n', '\r', '<', '>', ';', '{', '}'])
+        {
+            return Err(EditError::Rejected);
+        }
+        let Some(item) = self.layers.get(layer) else {
+            return Err(EditError::OutOfRange);
+        };
+        let Some(value) = item.display_value.clone() else {
+            return Err(EditError::Unavailable);
+        };
+        let current = self.source.get(value.clone()).unwrap_or("");
+        let quoted = if current.starts_with('"') {
+            format!("\"{display_name}\"")
+        } else {
+            display_name.to_owned()
+        };
+        if current == quoted {
+            return Ok(());
+        }
+        let was_reserved = item.is_reserved();
+        let count = item.len();
+        let node_name = item.name().to_owned();
+        let names = self.layer_names();
+        let next = splice_range(&self.source, &value, &quoted);
+        self.commit_splice(&next, value, |parsed| {
+            same_names(parsed, &names)
+                && parsed.layers.get(layer).is_some_and(|item| {
+                    item.display_name() == Some(display_name)
+                        && item.name() == node_name
+                        && item.is_reserved() == was_reserved
+                        && item.len() == count
+                })
+        })?;
+        Ok(())
+    }
+
+    /// Replace every binding on `layer` with `&trans` or `&none`.
+    /// One call, so one history record can cover the whole layer.
+    pub fn clear_layer(
+        &mut self,
+        layer: usize,
+        blank: BlankBinding,
+    ) -> Result<LayerNotice, EditError> {
+        if layer >= self.layers.len() {
+            return Err(EditError::OutOfRange);
+        }
+        if self.layers[layer].is_empty() {
+            return Err(EditError::Unavailable);
+        }
+        let text = match blank {
+            BlankBinding::Trans => "&trans",
+            BlankBinding::None => "&none",
+        };
+        let spans = self.layers[layer].spans.clone();
+        let node = self.layers[layer].node.clone();
+        let names = self.layer_names();
+        let mut next = self.source.clone();
+        for span in spans.iter().rev() {
+            next.replace_range(span.clone(), text);
+        }
+        let count = spans.len();
+        self.commit_splice(&next, node, |parsed| {
+            same_names(parsed, &names)
+                && parsed
+                    .layers
+                    .get(layer)
+                    .is_some_and(|item| item.len() == count)
+                && (0..count).all(|index| parsed.binding(layer, index) == Some(text))
+        })?;
+        Ok(layer_notice(self, layer))
+    }
+
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
         std::fs::write(path, self.source.as_bytes())
+    }
+
+    fn layer_names(&self) -> Vec<String> {
+        self.layers
+            .iter()
+            .map(|layer| layer.name().to_owned())
+            .collect()
+    }
+
+    /// Put `next` in place when it parses, the bytes outside `range` match,
+    /// and `ok` accepts the new file. Otherwise these bytes stay.
+    fn commit_splice(
+        &mut self,
+        next: &str,
+        range: Range<usize>,
+        ok: impl Fn(&KeymapFile) -> bool,
+    ) -> Result<(), EditError> {
+        let parsed = Self::parse(next).map_err(|_| EditError::Unstable)?;
+        if !outside_matches(&self.source, &parsed.source, &range) || !ok(&parsed) {
+            return Err(EditError::Unstable);
+        }
+        *self = parsed;
+        Ok(())
     }
 
     /// Put `source` in place of these bytes when it parses.
@@ -185,6 +444,102 @@ impl KeymapFile {
         *self = parsed;
         Ok(())
     }
+}
+
+fn same_names(parsed: &KeymapFile, names: &[String]) -> bool {
+    parsed.layers.len() == names.len()
+        && parsed
+            .layers
+            .iter()
+            .zip(names)
+            .all(|(layer, name)| layer.name() == name)
+}
+
+fn outside_matches(before: &str, after: &str, range: &Range<usize>) -> bool {
+    let Some(tail) = before.len().checked_sub(range.end) else {
+        return false;
+    };
+    after.len() >= range.start + tail
+        && after.as_bytes().get(..range.start) == before.as_bytes().get(..range.start)
+        && after.as_bytes().get(after.len() - tail..) == before.as_bytes().get(range.end..)
+}
+
+fn splice_range(source: &str, range: &Range<usize>, replacement: &str) -> String {
+    let mut next = String::with_capacity(source.len() - range.len() + replacement.len());
+    next.push_str(&source[..range.start]);
+    next.push_str(replacement);
+    next.push_str(&source[range.end..]);
+    next
+}
+
+fn indented_property(source: &str, property: &Range<usize>) -> String {
+    let line_start = source[..property.start]
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    source[line_start..property.end].to_owned()
+}
+
+fn insert_before_close(node_text: &str, insertion: &str) -> Option<String> {
+    let close = node_text.rfind('}')?;
+    let mut out = String::with_capacity(node_text.len() + insertion.len() + 1);
+    out.push_str(&node_text[..close]);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(insertion);
+    if !insertion.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&node_text[close..]);
+    Some(out)
+}
+
+fn layer_notice(file: &KeymapFile, layer: usize) -> LayerNotice {
+    let count = file.layers.len();
+    let mut edges = vec![Vec::new(); count];
+    for (from, item) in file.layers.iter().enumerate() {
+        for index in 0..item.len() {
+            let Some(binding) = file.binding(from, index) else {
+                continue;
+            };
+            let Some(to) = layer_target(binding) else {
+                continue;
+            };
+            if to < count {
+                edges[from].push(to);
+            }
+        }
+    }
+    LayerNotice {
+        reachable_from_base: layer < count && reaches(&edges, 0)[layer],
+        returns_to_base: layer < count && reaches(&edges, layer)[0],
+    }
+}
+
+fn layer_target(binding: &str) -> Option<usize> {
+    let mut parts = binding.split_whitespace();
+    match parts.next()? {
+        "&mo" | "&tog" | "&to" | "&lt" => parts.next()?.parse().ok(),
+        _ => None,
+    }
+}
+
+fn reaches(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
+    let mut seen = vec![false; edges.len()];
+    if start >= edges.len() {
+        return seen;
+    }
+    let mut stack = vec![start];
+    seen[start] = true;
+    while let Some(node) = stack.pop() {
+        for &next in &edges[node] {
+            if !seen[next] {
+                seen[next] = true;
+                stack.push(next);
+            }
+        }
+    }
+    seen
 }
 
 fn acceptable_binding(text: &str) -> bool {
@@ -208,11 +563,25 @@ fn parse_layer(source: &str, node: Node<'_>) -> Result<Layer, ParseError> {
     let name = node
         .child_by_field_name("name")
         .map_or_default(|item| node_text(source, item).to_owned());
-    let display_name =
-        property_node(node, source, "display-name").map(|value| unquote(node_text(source, value)));
-    let reserved = property_node(node, source, "status")
+    let display = named_property(node, source, "display-name");
+    let display_value = display
+        .and_then(|property| property.child_by_field_name("value"))
+        .map(|value| value.start_byte()..value.end_byte());
+    let display_name = display_value
+        .as_ref()
+        .and_then(|span| source.get(span.clone()))
+        .map(unquote);
+    let status = named_property(node, source, "status");
+    let reserved = status
+        .and_then(|property| property.child_by_field_name("value"))
         .is_some_and(|value| unquote(node_text(source, value)) == "reserved");
-    let spans = if let Some(value) = property_node(node, source, "bindings") {
+    let status_property = status.map(|property| property.start_byte()..property.end_byte());
+    let bindings = named_property(node, source, "bindings");
+    let bindings_property = bindings.map(|property| property.start_byte()..property.end_byte());
+    let spans = if let Some(property) = bindings {
+        let Some(value) = property.child_by_field_name("value") else {
+            return Err(ParseError::BindingShape { layer: name });
+        };
         if value.kind() != "integer_cells" {
             return Err(ParseError::BindingShape { layer: name });
         }
@@ -227,10 +596,14 @@ fn parse_layer(source: &str, node: Node<'_>) -> Result<Layer, ParseError> {
         display_name,
         reserved,
         spans,
+        node: node.start_byte()..node.end_byte(),
+        display_value,
+        status_property,
+        bindings_property,
     })
 }
 
-fn property_node<'a>(node: Node<'a>, source: &str, property: &str) -> Option<Node<'a>> {
+fn named_property<'a>(node: Node<'a>, source: &str, property: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if child.kind() != "property" {
@@ -240,7 +613,7 @@ fn property_node<'a>(node: Node<'a>, source: &str, property: &str) -> Option<Nod
             continue;
         };
         if node_text(source, name) == property {
-            return child.child_by_field_name("value");
+            return Some(child);
         }
     }
     None
@@ -373,7 +746,7 @@ fn walk_error<'a>(node: Node<'a>, found: &mut Option<Node<'a>>) {
 
 #[cfg(test)]
 mod tests {
-    use super::KeymapFile;
+    use super::{EditError, KeymapFile};
 
     const SAMPLE: &str = r#"
 #define LAYER_TAP 2
@@ -430,6 +803,42 @@ mod tests {
         let mut file = KeymapFile::parse(SAMPLE).unwrap();
         let before = file.source().to_owned();
         assert!(file.replace_binding(0, 0, "&kp A; &kp Z").is_err());
+        assert_eq!(file.replace_binding(0, 0, ""), Err(EditError::Rejected));
+        assert_eq!(file.source(), before);
+    }
+
+    #[test]
+    fn a_missing_key_is_out_of_range_before_the_text_is_judged() {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        let before = file.source().to_owned();
+        assert_eq!(file.replace_binding(1, 0, ""), Err(EditError::OutOfRange));
+        assert_eq!(
+            file.replace_binding(0, 9, "not a binding"),
+            Err(EditError::OutOfRange)
+        );
+        assert_eq!(file.source(), before);
+    }
+
+    #[test]
+    fn a_failed_layer_reparse_keeps_the_previous_bytes() {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        let before = file.source().to_owned();
+        let node = file.layers[0].node.clone();
+        let text = &before[node.clone()];
+        assert!(text.contains("default_layer"));
+        assert!(text.trim_end().ends_with(';'));
+        assert!(!text.contains("extra1"));
+        assert_eq!(
+            file.commit_splice("not a keymap", node.clone(), |_| true),
+            Err(EditError::Unstable)
+        );
+        assert_eq!(file.source(), before);
+        let mut shifted = String::from("/* shifted */\n");
+        shifted.push_str(&before);
+        assert_eq!(
+            file.commit_splice(&shifted, node, |_| true),
+            Err(EditError::Unstable)
+        );
         assert_eq!(file.source(), before);
     }
 }
