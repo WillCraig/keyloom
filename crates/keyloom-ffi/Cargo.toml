@@ -22,7 +22,7 @@ default = []
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-keyloom-keymap = { path = "../keyloom-keymap" }
+keyloom-keymap = { path = "../keyloom-keymap", version = "0.1.0" }
 thiserror = "2"
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
 

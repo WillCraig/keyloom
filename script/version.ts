@@ -550,15 +550,21 @@ function main(): void {
       console.error(`Hardcoded version strings found (use the computed version): ${hardcoded.join(", ")}`);
       process.exit(1);
     }
-    // No path-dep may pin a literal version for the workspace package;
-    // it must inherit so only Cargo.toml carries the line.
+    // Path-deps must pin the workspace version literally (deny forbids
+    // wildcards) and must agree with Cargo.toml; only Cargo.toml carries
+    // the baseline, the deps just mirror its version.
     {
       const root = findRepoRoot();
       const check = (file: string): void => {
         if (!existsSync(file)) return;
         const text = readFileSync(file, "utf8");
-        if (/keyloom-keymap\s*=\s*\{[^}]*version\s*=\s*"/.test(text)) {
-          console.error(`${file} pins a literal keyloom-keymap version; use version.workspace = true so only Cargo.toml carries MAJOR.MINOR`);
+        const m = text.match(/keyloom-keymap\s*=\s*\{[^}]*version\s*=\s*"([^"]+)"/);
+        if (m === null) {
+          console.error(`${file} must pin keyloom-keymap with an explicit version (cargo-deny forbids wildcards)`);
+          process.exit(1);
+        }
+        if (m[1] !== info.packageVersion) {
+          console.error(`${file} pins keyloom-keymap ${m[1]}, expected ${info.packageVersion} from Cargo.toml [workspace.package]`);
           process.exit(1);
         }
       };
