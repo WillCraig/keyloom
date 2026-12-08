@@ -122,6 +122,29 @@ fn help_and_usage_have_stable_exit_codes() {
 }
 
 #[test]
+fn version_reports_the_git_derived_version() {
+    for spelling in [["--version"], ["-V"], ["version"]] {
+        let (code, stdout, stderr) = run(&spelling);
+        assert_eq!(code, 0, "{spelling:?}\n{stderr}");
+        assert_eq!(stdout.trim(), format!("keyloom {}", keyloom::VERSION));
+        assert_eq!(stderr, "");
+    }
+    let (code, stdout, _) = run(&["--json", "--version"]);
+    assert_eq!(code, 0);
+    assert!(stdout.contains("\"command\": \"version\""));
+    assert!(stdout.contains(&format!("\"version\": \"{}\"", keyloom::VERSION)));
+    // MAJOR.MINOR.PATCH, or the marked fallback without git history.
+    let version = keyloom::VERSION;
+    let parts: Vec<&str> = version.split('.').collect();
+    assert_eq!(parts.len(), 3, "version {version} is not MAJOR.MINOR.PATCH");
+    assert!(
+        parts
+            .iter()
+            .all(|part| part.parse::<u32>().is_ok() || *part == "0+unknown")
+    );
+}
+
+#[test]
 fn a_keymap_path_opens_the_window_command() {
     let dir = temp_dir("gui");
     let path = write_tiny(&dir);

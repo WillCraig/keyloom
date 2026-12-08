@@ -11,6 +11,13 @@ publish = false
 authors = ["Will Craig <24501963+WillCraig@users.noreply.github.com>"]
 repository = "https://github.com/WillCraig/keyloom"
 
+# Version baseline (checked in). See AGENTS.md "Versioning (hard rule)".
+# MAJOR.MINOR lives in [workspace.package] version; PATCH is computed from git.
+# `bun script/version.ts --check` validates this.
+[workspace.metadata.keyloom]
+baseline_commit = "4c70bb0016e4bd3497456909bb449826387c5722"
+starting_patch = 1
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
