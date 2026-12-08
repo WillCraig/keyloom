@@ -21,7 +21,7 @@ File-mode Next slices 1 to 8 have shipped in the GPUI editor, in slice order as 
 - **Core parser & splicer (`crates/keyloom-keymap`)**: pure Rust (`unsafe_code = "forbid"`), tree-sitter-devicetree span splicing, 100-step undo/redo byte snapshots, `info.json` KLE layout math, plain-language action catalog, modifier combo synthesis, and quick-layout diff previews.
 - **Desktop app and CLI (`crates/keyloom`)**: the GPUI window and the `inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` commands, in one binary today. A headless CLI build is part of the early release (#50).
 - **CI**: GitHub-hosted runners only (public repository; never self-hosted). Tests run on Ubuntu, macOS, and Windows, and a release build runs per OS.
-- **Deferred, Apple**: `crates/keyloom-ffi` (UniFFI bridge), `apps/keyloom-apple` (SwiftUI), `.github/workflows/apple.yml`, and `script/build-xcframework.sh` came in with #30 and live on the paused `swiftui-apple` branch. Whether they stay on `main` is Will's call (#51). They are not part of the desktop plan.
+- **Deferred, Apple**: `crates/keyloom-ffi` (UniFFI bridge), `apps/keyloom-apple` (SwiftUI), `.github/workflows/apple.yml`, and `script/build-xcframework.sh` came in with #30 and live only on the paused `swiftui-apple` branch (kept, never deleted). Will decided on 2026-12-08 to remove them from `main` with a revert PR (#51) and to leave `swiftui-apple` as-is and documented. They are not part of the desktop plan.
 
 ## Milestones & Status
 
