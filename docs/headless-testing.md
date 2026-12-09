@@ -45,7 +45,7 @@ The Kit guide also describes an opt-in `rendering` test that calls GPUI's offscr
 | Render | Golden SVG of stock and mouse, and a checksum of the matching PNG. `keyloom render` draws those pictures in software; it does not ask the GPU |
 | Skill | `skills/keyloom/SKILL.md` must keep listing the file commands, and those commands run on both Adv360 fixtures |
 
-Linux CI runs that command on `ubuntu-latest` with the GPUI link libraries installed and with `DISPLAY` unset. macOS CI runs the same command so the editor links and the suite executes against AppKit. The interaction tests do not need Metal. Windows runs the same command and is allowed to fail until GPUI links there.
+Linux CI runs that command on `ubuntu-latest` with the GPUI link libraries installed and with `DISPLAY` unset. macOS CI runs the same command so the editor links and the suite executes against AppKit. The interaction tests do not need Metal. Windows runs the same command and must pass.
 
 ## What this suite does not claim
 
