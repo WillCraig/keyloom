@@ -187,7 +187,7 @@ export function parseBaselineCargoToml(text: string): VersionBaselineInfo {
   return { majorMinor, packageVersion, baselineCommit, startingPatch };
 }
 
-function findRepoRoot(cwd?: string): string {
+export function findRepoRoot(cwd?: string): string {
   let dir = cwd ?? process.cwd();
   for (let i = 0; i < 8; i++) {
     const candidate = join(dir, "Cargo.toml");
@@ -317,11 +317,17 @@ export function findHardcodedVersionStrings(cwd?: string): string[] {
   return hits;
 }
 
-export function readProjectFallbacks(cwd?: string): { marketingVersion: string; buildNumber: string } {
+/**
+ * Checked-in Apple fallbacks, or `null` when this branch has no Apple app.
+ * The Apple project was removed from main (it lives on the paused
+ * swiftui-apple branch), so absence is valid; where the file exists its
+ * fallbacks must stay obviously unstamped (see --check).
+ */
+export function readProjectFallbacks(cwd?: string): { marketingVersion: string; buildNumber: string } | null {
   const root = findRepoRoot(cwd);
   const path = join(root, "apps", "keyloom-apple", "project.yml");
   if (!existsSync(path)) {
-    throw new Error(`Missing checked-in version fallback file ${path} (expected apps/keyloom-apple/project.yml)`);
+    return null;
   }
   const text = readFileSync(path, "utf8");
   const marketing = text.match(/MARKETING_VERSION:\s*"([^"]+)"/)?.[1];
@@ -532,10 +538,12 @@ function main(): void {
       process.exit(1);
     }
     // project.yml fallbacks must stay obviously unstamped so a
-    // hand-typed real version can never drift there.
+    // hand-typed real version can never drift there. The Apple app was
+    // removed from main (paused swiftui-apple branch), so absence of
+    // the file skips this check.
     try {
       const fallbacks = readProjectFallbacks();
-      if (fallbacks.marketingVersion !== "0.0.0" || fallbacks.buildNumber !== "0") {
+      if (fallbacks !== null && (fallbacks.marketingVersion !== "0.0.0" || fallbacks.buildNumber !== "0")) {
         console.error(
           `apps/keyloom-apple/project.yml fallbacks must be 0.0.0 / 0 (got ${fallbacks.marketingVersion} / ${fallbacks.buildNumber}); PATCH is computed from git, never typed`,
         );

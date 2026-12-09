@@ -6,7 +6,6 @@ extend-exclude = [
     "Cargo.lock",
     "*.snap",
     "docs/",
-    "apps/keyloom-apple/Packages/KeyloomCore/Sources/KeyloomFFI/keyloom_ffi.swift",
 ]
 
 [default.extend-words]

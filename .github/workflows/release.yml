@@ -73,7 +73,6 @@ jobs:
     name: release (${{ matrix.asset }})
     needs: resolve
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +105,9 @@ jobs:
             BIN="target/${{ matrix.target }}/release/keyloom.exe"
           fi
           "$BIN" --version | grep -F "${{ needs.resolve.outputs.version }}"
+      - name: Run the built binary
+        shell: bash
+        run: target/${{ matrix.target }}/release/${{ matrix.asset == 'windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }} validate fixtures/adv360/stock.keymap
       - uses: actions/upload-artifact@v4
         with:
           name: keyloom-${{ needs.resolve.outputs.version }}-${{ matrix.asset }}

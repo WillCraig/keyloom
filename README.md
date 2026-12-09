@@ -2,9 +2,9 @@
 
 Native editor for ZMK `.keymap` files. The first board is the Kinesis Advantage360 Pro.
 
-Keyloom is moving to a native multiplatform Apple SwiftUI app for iPad and Mac (`apps/keyloom-apple`), powered by the byte-preserving Rust core in `crates/keyloom-keymap` through a UniFFI XCFramework bridge (`crates/keyloom-ffi`). The Linux Rust/GPUI version is preserved on the `linux` branch. See [`ROADMAP.md`](ROADMAP.md) for the full architecture, milestone plan, and current status.
+Keyloom is a Rust app for **Mac, Linux and Windows first**: a GPUI window plus the `keyloom` command line, both on the byte-preserving core in `crates/keyloom-keymap`. **iPad is deferred, not dropped.** The SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch, which is kept, and comes back after the desktop app and an early command-line release. Next up: the Windows check is now required (#45), and an early CLI release plus an AUR package for Arch and Omarchy (#50). See [`ROADMAP.md`](ROADMAP.md) for the plan and current status.
 
-Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and saves a binding by splicing that span. The rest of the file, including comments and `#include` lines, stays byte for byte. Live ZMK Studio over CoreBluetooth is designed for Phase 2 (stubbed in `apps/keyloom-apple`), while firmware building via GitHub Actions and `.uf2` bootloader flashing are scaffolded in the Apple app.
+Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and saves a binding by splicing that span. The rest of the file, including comments and `#include` lines, stays byte for byte. Live ZMK Studio, firmware building through GitHub Actions, and `.uf2` bootloader flashing on iPad are part of the deferred Apple work (stubbed on `swiftui-apple`); see the ROADMAP.
 
 ## Build
 
@@ -58,7 +58,7 @@ This repository is public, so GitHub-hosted minutes are free. Required checks, a
 | `ci / coverage` | `cargo llvm-cov --profile ci` for the workspace. The job fails when `keyloom-keymap` line coverage drops below `coverage-floor.txt`. The first measurement was 85.99% (448 of 521 lines). The floor is 85, that percentage rounded down. The lcov file is uploaded. |
 | `ci / smoke` | `--profile ci` binary under Xvfb, screenshot artifact, keycap pixel check |
 
-`ci / test (windows-latest)` runs the same suite and is allowed to fail until GPUI links there. Do not require it yet. `fuzz / fuzz parse` is weekly. `release / release (...)` builds a binary per OS on `main` and uploads it. The Windows release is allowed to fail. Pull requests cancel older runs on the same branch. Workflows do not use path filters.
+`ci / test (windows-latest)` runs the same suite and must pass; it is no longer allowed to fail. It has been green on every recent run, so add it to the required list when branch protection is turned on. `fuzz / fuzz parse` is weekly. `release / release (...)` builds a binary per OS on `main`, runs `keyloom validate` on the stock keymap with it, and uploads it as a workflow artifact. The Windows release must pass too. Publishing downloadable releases is planned in #50. Pull requests cancel older runs on the same branch. Workflows do not use path filters.
 
 ## Credits
 

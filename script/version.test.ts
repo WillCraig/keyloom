@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { execFileSync, execSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   computeVersion,
   fallbackVersion,
   findHardcodedVersionStrings,
+  findRepoRoot,
   firstParentCount,
   isCommitOnMainChain,
   isValidVersion,
@@ -129,9 +130,17 @@ describe("version calculation in this repo", () => {
   });
 
   it("keeps the Apple fallbacks obviously unstamped (never a plausible version)", () => {
-    // The Run Script phase stamps the built plist in the same build, so
-    // the fallback can only ever mean "git was unavailable here".
+    // The Apple app was removed from main (it lives on the paused
+    // swiftui-apple branch), so the fallback file may be absent here:
+    // absence is valid and there is nothing to validate. Where the
+    // file exists, its fallbacks must stay obviously unstamped — the
+    // Stamp phase writes the real version into the built plist in the
+    // same build, so the fallback can only mean "git was unavailable".
     const fallbacks = readProjectFallbacks();
+    if (fallbacks === null) {
+      expect(existsSync(join(findRepoRoot(), "apps", "keyloom-apple", "project.yml"))).toBe(false);
+      return;
+    }
     expect(fallbacks.marketingVersion).toBe("0.0.0");
     expect(fallbacks.buildNumber).toBe("0");
   });
