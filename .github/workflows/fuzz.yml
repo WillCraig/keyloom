@@ -60,7 +60,10 @@ jobs:
       - name: Nightly parse fuzz
         env:
           FUZZ_SECONDS: ${{ inputs.seconds || '600' }}
-        run: cargo +nightly fuzz run parse -- "-max_total_time=${FUZZ_SECONDS}"
+        # cargo-fuzz defaults to x86_64-unknown-linux-musl on Linux, and the
+        # sanitizer is incompatible with musl's statically linked libc.
+        # Pin the GNU target.
+        run: cargo +nightly fuzz run --target x86_64-unknown-linux-gnu parse -- "-max_total_time=${FUZZ_SECONDS}"
       - name: Upload crash artifacts
         if: failure()
         uses: actions/upload-artifact@v4
