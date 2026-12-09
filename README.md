@@ -2,9 +2,9 @@
 
 Native editor for ZMK `.keymap` files. The first board is the Kinesis Advantage360 Pro.
 
-Keyloom is moving to a native multiplatform Apple SwiftUI app for iPad and Mac (`apps/keyloom-apple`), powered by the byte-preserving Rust core in `crates/keyloom-keymap` through a UniFFI XCFramework bridge (`crates/keyloom-ffi`). The Linux Rust/GPUI version is preserved on the `linux` branch. See [`ROADMAP.md`](ROADMAP.md) for the full architecture, milestone plan, and current status.
+Keyloom is a Rust app for **Mac, Linux and Windows first**: a GPUI window plus the `keyloom` command line, both on the byte-preserving core in `crates/keyloom-keymap`. **iPad is deferred, not dropped.** The SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch, which is kept, and comes back after the desktop app and an early command-line release. Next up: the Windows check is now required (#45), and an early CLI release plus an AUR package for Arch and Omarchy (#50). See [`ROADMAP.md`](ROADMAP.md) for the plan and current status.
 
-Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and saves a binding by splicing that span. The rest of the file, including comments and `#include` lines, stays byte for byte. Live ZMK Studio over CoreBluetooth is designed for Phase 2 (stubbed in `apps/keyloom-apple`), while firmware building via GitHub Actions and `.uf2` bootloader flashing are scaffolded in the Apple app.
+Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and saves a binding by splicing that span. The rest of the file, including comments and `#include` lines, stays byte for byte. Live ZMK Studio, firmware building through GitHub Actions, and `.uf2` bootloader flashing on iPad are part of the deferred Apple work (stubbed on `swiftui-apple`); see the ROADMAP.
 
 ## Build
 

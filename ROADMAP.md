@@ -4,34 +4,51 @@ Keyloom is a native editor for ZMK `.keymap` files. The working name is keyloom.
 
 The `.keymap` bytes are the source of truth. A key change replaces one binding span. Comments, `#include` lines, `#define` lines, and the `behaviors` block stay where they were. Save writes the file that was opened. It does not flash the keyboard.
 
-Keyloom is transitioning from the Linux-first Rust/GPUI desktop app (preserved unchanged on the [`linux`](https://github.com/WillCraig/keyloom/tree/linux) branch) to a native multiplatform Apple SwiftUI app for **iPad** (targeting iPad Air 4th gen on iPadOS 27 with Apple Pencil 2, plus forward compatibility for Apple Pencil Pro / hover) and **Mac**.
+## Direction (2026-12-08)
 
-The byte-preserving Rust core in `crates/keyloom-keymap` remains the single source of truth — keeping its fuzz suite, `proptest` invariants, and line-coverage floor intact — exposed to Swift through a minimal UniFFI bridge (`crates/keyloom-ffi`) packaged as `KeyloomFFI.xcframework`.
+**Rust first, desktop first.** Keyloom is the Rust app (a GPUI window plus the `keyloom` command line) for **Mac, Linux and Windows**. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out. This replaces the earlier plan to move to an Apple-only SwiftUI app and to retire the GPUI window from `main`. GPUI is production-grade on Mac, Linux and Windows. Rune (#28) stays an optional, later spike, because it is pre-release.
+
+The byte-preserving Rust core in `crates/keyloom-keymap` is the single source of truth for every UI, with its fuzz suite, `proptest` invariants, and line-coverage floor intact.
 
 `docs/clique-parity.md` is the comparison with Clique, taken from public Kinesis and ZMK pages. Its "today" column describes the editor before search, undo, and the file commands. This file is the status. The parity doc is still the list of Clique behavior to match, and the reminder that keyloom writes its own sentences. `&kp` and `&mo` are the file format.
 
-This file combines two roadmaps that were written independently: the Apple transition plan in Architecture and Milestones & Status, which is the current delivery status, and the detailed file-mode product roadmap further below, which was written against the GPUI editor after undo and redo landed (#9). Read Milestones & Status for what is done now. Read the file-mode sections for the splice rule, the search catalog, the file commands, and the slice specs that both editors follow. A statement in the file-mode sections about what this tree does or does not contain describes that earlier baseline. Where the two parts differ, Milestones & Status and the code on `main` win.
+This file has two parts. Direction, Architecture, and Milestones & Status are the plan and the current status. The detailed file-mode product roadmap further below is the spec for the editor and the CLI: the splice rule, the search catalog, the file commands, and the slice specs. Read Milestones & Status for what is done now. A statement in the file-mode sections about what this tree does or does not contain describes an earlier baseline; where the two differ, Milestones & Status and the code on `main` win.
 
-In particular, file-mode Next slices 1 to 8 have since shipped in the GPUI editor, in slice order as #21, #22, #24, #25, #20, #23, #26, and #27, and Phase 1 below lists the corresponding behaviors in the Apple app. Slice 9, replacing the open file with a keymap the person chooses, has not shipped. Headless editor, CLI, and skill tests (#19) and the Advantage360 Pro firmware safety gates (#32, `docs/firmware-safety.md`) also landed after the file-mode text was written. Later topics that appear in both parts, such as ZMK Studio, `macros.dtsi`, behaviors, and firmware, are kept in both places on purpose: the checklists give the Apple status and the file-mode text keeps the fuller spec.
+File-mode Next slices 1 to 8 have shipped in the GPUI editor, in slice order as #21, #22, #24, #25, #20, #23, #26, and #27. Slice 9, replacing the open file with a keymap the person chooses (#44), has not shipped. Headless editor, CLI, and skill tests (#19) and the Advantage360 Pro firmware safety gates (#32, `docs/firmware-safety.md`) also landed after the file-mode text was written. Later topics that appear in both parts, such as ZMK Studio, `macros.dtsi`, behaviors, and firmware, are kept in both places on purpose: the checklists give the status and the file-mode text keeps the fuller spec.
 
 ## Architecture
 
 - **Core parser & splicer (`crates/keyloom-keymap`)**: pure Rust (`unsafe_code = "forbid"`), tree-sitter-devicetree span splicing, 100-step undo/redo byte snapshots, `info.json` KLE layout math, plain-language action catalog, modifier combo synthesis, and quick-layout diff previews.
-- **UniFFI bridge (`crates/keyloom-ffi`)**: thin `uniffi` 0.33 crate (`unsafe_code = "allow"` isolated here) exposing `KeymapSession`, `PhysicalLayoutHandle`, and catalog/label helpers. Built via `script/build-xcframework.sh` for macOS, iOS, and iOS Simulator.
-- **Native Apple app (`apps/keyloom-apple`)**: single multiplatform SwiftUI app (iPadOS 17+ / macOS 14+) backed by the `KeyloomCore` Swift package and XcodeGen `project.yml`.
-- **Diagnostics**: first-party Apple `MetricKit` (`DiagnosticsManager`) only — zero third-party SDKs.
-- **CI**: GitHub-hosted `macos-latest` runners only (public repository; never self-hosted).
+- **Desktop app and CLI (`crates/keyloom`)**: the GPUI window and the `inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` commands, in one binary today. A headless CLI build is part of the early release (#50).
+- **CI**: GitHub-hosted runners only (public repository; never self-hosted). Tests run on Ubuntu, macOS, and Windows, and a release build runs per OS.
+- **Deferred, Apple**: `crates/keyloom-ffi` (UniFFI bridge), `apps/keyloom-apple` (SwiftUI), `.github/workflows/apple.yml`, and `script/build-xcframework.sh` came in with #30 and live on the paused `swiftui-apple` branch. Whether they stay on `main` is Will's call (#51). They are not part of the desktop plan.
 
 ## Milestones & Status
 
-### Phase 0: Preservation & UniFFI Bridge
+### Desktop first (current)
+- [x] Rust/GPUI editor on the shared core: file-mode slices 1 to 8, undo and redo, search, quick layouts, headless tests, the CLI, and the agent skill.
+- [x] Advantage360 Pro firmware safety gates (#32).
+- [x] Windows tests and the Windows build pass on GitHub-hosted runners.
+- [ ] Windows check no longer allowed to fail, and added to branch protection (#45).
+- [ ] `--version` (#43) and the git-derived versioning rule (#47).
+- [ ] Early command-line release for Mac, Linux, and Windows with checksums, plus an AUR package for Arch and Omarchy (#50).
+- [ ] Slice 9: replace the open file with another keymap (#44).
+- [ ] `macros.dtsi` editor without a 12-macro cap, and structured editors for home-row mods, tap dance, and mod-morph, while preserving raw round-tripping.
+- [ ] Live ZMK Studio on the desktop (see "Live Studio, then MCP" below).
+- [ ] Optional, later: Rune spike (#28).
+
+### Deferred: iPad / Apple (paused on `swiftui-apple`; #29, #49)
+
+Parked on purpose, not dropped. The checklists below are kept as they were so the work can restart where it stopped.
+
+#### Phase 0: Preservation & UniFFI Bridge
 - [x] Preserve the Rust/GPUI Linux edition unchanged on the `linux` branch.
 - [x] Create `crates/keyloom-ffi` UniFFI bridge with full session, layout, catalog, modifier, layer, quick-preview, and history APIs.
 - [x] Add Rust integration tests for `keyloom-ffi` (`crates/keyloom-ffi/tests/ffi_bridge.rs`).
 - [x] Add `script/build-xcframework.sh` to build `KeyloomFFI.xcframework` for macOS, iOS, and iOS Simulator and regenerate `keyloom_ffi.swift`.
 - [x] Add GitHub-hosted macOS CI workflow (`.github/workflows/apple.yml`).
 
-### Phase 1: Multiplatform SwiftUI Editor (iPad + Mac Parity)
+#### Phase 1: Multiplatform SwiftUI Editor (iPad + Mac Parity)
 - [x] Document open/save via system document picker (`.fileImporter` / `.fileExporter`) with security-scoped URLs and no typed paths.
 - [x] Optional sibling `info.json` layout loading with fallback to bundled Advantage360 layout and mismatch warnings.
 - [x] Visual keyboard canvas rendering physical `info.json` geometry with zoom controls, pinch-to-zoom (`MagnifyGesture`), hover highlight, and quick-preview diff badges.
@@ -47,22 +64,21 @@ In particular, file-mode Next slices 1 to 8 have since shipped in the GPUI edito
 - [ ] Run and verify macOS CI (`swift test` + `xcodebuild`), Mac XCUITest proof (10/10), and on-device iPad Air (4th gen) + Apple Pencil 2 verification.
 - [ ] Add macOS unsaved-changes window-close prompt and split-pane/compact iPad layout polish.
 
-### Phase 2: Firmware Build & Bootloader Flashing
+#### Phase 2: Firmware Build & Bootloader Flashing
 - [x] GitHub Actions workflow status/dispatch client (`GitHubActionsClient`) with Keychain-stored optional PAT.
 - [x] `.uf2` magic-header validator and security-scoped bootloader drive writer (`BootloaderFlashWriter`).
 - [x] `FirmwareFlashSheetView` UI for GitHub Actions builds and `.uf2` bootloader drive selection.
 - [ ] End-to-end hardware test flashing Advantage360 Pro left/right halves via USB-C on iPad Air (Files bootloader volume) and Mac.
 - [ ] Direct artifact `.zip` download & `.uf2` extraction inside the app (currently links directly to the GitHub Actions run artifacts page).
 
-### Phase 3: ZMK Studio Live Wireless Editing (CoreBluetooth)
+#### Phase 3: ZMK Studio Live Wireless Editing (CoreBluetooth)
 - [x] Design stub (`ZMKStudioStub.swift`, `ZMKStudioStubSheetView.swift`) with GATT service/RPC UUIDs, transport protocol, and `&studio_unlock` safety audit.
 - [ ] Implement `CBCentralManager` / `CBPeripheralDelegate` transport and ZMK Studio protobuf RPC framing.
 - [ ] Bidirectional sync keeping `.keymap` bytes as the source of truth and blocking edits that remove the last `&studio_unlock` binding.
 
-### Phase 4: Beyond Clique & GPUI Retirement
-- [ ] `macros.dtsi` editor without a 12-macro cap.
-- [ ] Structured editors for home-row mods, tap dance, and mod-morph while preserving raw round-tripping.
-- [ ] Retire `crates/keyloom` GPUI window from `main` once the Apple app is verified on iPad and Mac (keeping `linux` branch archived and CLI commands intact as needed).
+
+The earlier Phase 4 plan to retire `crates/keyloom` from `main` is cancelled. The other Phase 4 items (`macros.dtsi`, structured behavior editors) moved to Desktop first.
+
 
 ## File-mode product roadmap
 
