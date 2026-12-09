@@ -58,7 +58,7 @@ This repository is public, so GitHub-hosted minutes are free. Required checks, a
 | `ci / coverage` | `cargo llvm-cov --profile ci` for the workspace. The job fails when `keyloom-keymap` line coverage drops below `coverage-floor.txt`. The first measurement was 85.99% (448 of 521 lines). The floor is 85, that percentage rounded down. The lcov file is uploaded. |
 | `ci / smoke` | `--profile ci` binary under Xvfb, screenshot artifact, keycap pixel check |
 
-`ci / test (windows-latest)` runs the same suite and is allowed to fail until GPUI links there. Do not require it yet. `fuzz / fuzz parse` is weekly. `release / release (...)` builds a binary per OS on `main` and uploads it. The Windows release is allowed to fail. Pull requests cancel older runs on the same branch. Workflows do not use path filters.
+`ci / test (windows-latest)` runs the same suite and must pass; it is no longer allowed to fail. It has been green on every recent run, so add it to the required list when branch protection is turned on. `fuzz / fuzz parse` is weekly. `release / release (...)` builds a binary per OS on `main`, runs `keyloom validate` on the stock keymap with it, and uploads it as a workflow artifact. The Windows release must pass too. Publishing downloadable releases is planned in #50. Pull requests cancel older runs on the same branch. Workflows do not use path filters.
 
 ## Credits
 

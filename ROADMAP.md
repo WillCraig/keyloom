@@ -172,9 +172,9 @@ Exit 0 means the command finished (`diff` stays 0 when the files differ). Exit 1
 
 #### Checks and builds
 
-Pull requests run fmt, clippy, `cargo deny`, `cargo machete`, typos, actionlint, nextest on Ubuntu and macOS, `keyloom-keymap` line coverage with the floor in `coverage-floor.txt` (85), and a smoke launch under Xvfb. Windows nextest is allowed to fail. The weekly fuzz target parses, then tries `replace_binding(0, 0, "&kp A")`, for 120 seconds. It is not a pull-request check.
+Pull requests run fmt, clippy, `cargo deny`, `cargo machete`, typos, actionlint, nextest on Ubuntu and macOS, `keyloom-keymap` line coverage with the floor in `coverage-floor.txt` (85), and a smoke launch under Xvfb. Windows nextest runs the same suite and must pass. The weekly fuzz target parses, then tries `replace_binding(0, 0, "&kp A")`, for 120 seconds. It is not a pull-request check.
 
-Pushing `main` builds `keyloom-linux-x86_64`, `keyloom-macos-aarch64`, and `keyloom-windows-x86_64.exe` as workflow artifacts. The Windows build is allowed to fail. That workflow does not publish a download page and does not build keyboard firmware.
+Pushing `main` builds `keyloom-linux-x86_64`, `keyloom-macos-aarch64`, and `keyloom-windows-x86_64.exe` as workflow artifacts, and runs `keyloom validate` on the stock keymap with each one. The Windows build must pass. That workflow does not publish a download page and does not build keyboard firmware.
 
 The corpus keymaps (corne, cradio, kyria, lily58, sofle) and `fixtures/synthetic/defines.keymap` round-trip and are valid CLI fixtures. `THIRD-PARTY.md` says they are test input, not product data. Opening one in the window without its own `info.json` draws the Advantage360.
 
@@ -304,7 +304,7 @@ Commit the keymap to a config repo, start that repo's firmware build, and downlo
 
 The CLI already inspects, edits, and renders the corpus. The window is an Advantage360 editor until a sibling `info.json` matches. After the Next bar, ship layouts for other boards the same way: geometry from that board's `info.json`, bindings from the file, grid only when the length does not match. The corpus files stay fixtures.
 
-Windows tests and the Windows artifact are allowed to fail until GPUI links. After that, require the check, and publish a build a person can run without cloning the repo.
+The Windows tests and the Windows artifact now pass and are no longer allowed to fail (#45). Next: add the Windows check to branch protection, and publish a build a person can run without cloning the repo (#50).
 
 ### Decisions that stay
 

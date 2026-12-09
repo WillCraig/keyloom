@@ -21,7 +21,6 @@ jobs:
   build:
     name: release (${{ matrix.asset }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +43,9 @@ jobs:
         run: |
           rustup target add ${{ matrix.target }}
           cargo build --release -p keyloom --target ${{ matrix.target }}
+      - name: Run the built binary
+        shell: bash
+        run: target/${{ matrix.target }}/release/${{ matrix.asset == 'keyloom-windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }} validate fixtures/adv360/stock.keymap
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
