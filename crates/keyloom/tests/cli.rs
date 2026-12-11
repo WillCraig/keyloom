@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use keyloom::{Launch, launch};
+use serde_json::Value;
 
 const TINY: &str = r#"/ {
     keymap {
@@ -119,6 +120,53 @@ fn help_and_usage_have_stable_exit_codes() {
     let (code, _, stderr) = run(&["studio", "get"]);
     assert_eq!(code, 2);
     assert!(stderr.contains("not available yet"));
+}
+
+#[test]
+fn version_reports_the_package_version_and_git_stamp() {
+    for flag in ["--version", "-V", "version"] {
+        let (code, stdout, stderr) = run(&[flag]);
+        assert_eq!(code, 0, "{flag}\n{stderr}");
+        assert_eq!(stderr, "");
+        assert!(
+            stdout.starts_with(&format!("keyloom {}", env!("CARGO_PKG_VERSION"))),
+            "{flag}\n{stdout}"
+        );
+    }
+
+    let (code, stdout, stderr) = run(&["--json", "--version"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(stderr, "");
+    let value: Value = serde_json::from_str(&stdout).expect("version json");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["command"], "version");
+    assert_eq!(value["version"], env!("CARGO_PKG_VERSION"));
+    match &value["git_sha"] {
+        Value::Null => {}
+        Value::String(sha) => {
+            assert!(sha.len() >= 7, "short sha: {sha}");
+            assert!(
+                sha.chars().all(|ch| ch.is_ascii_hexdigit()),
+                "short sha: {sha}"
+            );
+            let (code, stdout, _) = run(&["--version"]);
+            assert_eq!(code, 0);
+            assert!(stdout.contains(sha.as_str()), "{stdout}");
+        }
+        other => panic!("git_sha is neither a string nor null: {other}"),
+    }
+
+    for argv in [&["--version", "extra"][..], &["version", "extra"][..]] {
+        let (code, _, stderr) = run(argv);
+        assert_eq!(code, 2, "{argv:?}\n{stderr}");
+        assert!(
+            stderr.contains("version takes no other arguments"),
+            "{stderr}"
+        );
+    }
+    let (code, stdout, _) = run(&["version", "extra", "--json"]);
+    assert_eq!(code, 2);
+    assert!(stdout.contains("\"ok\": false"), "{stdout}");
 }
 
 #[test]
@@ -486,6 +534,8 @@ fn the_binary_runs_every_subcommand() {
             "\"command\": \"import\"",
         ),
         (&["help"], 0, "keyloom set"),
+        (&["--version"], 0, "keyloom "),
+        (&["version", "--json"], 0, "\"command\": \"version\""),
     ];
     for (argv, expect, needle) in cases {
         let (code, stdout, stderr) = spawn(argv);
