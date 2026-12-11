@@ -365,8 +365,22 @@ fn validate(path: &Path) -> Result<Report, CliError> {
     let layout_matches = layout
         .as_ref()
         .map(|item| keymap.matches_layout_len(item.len()));
-    if layout_matches == Some(false) {
-        problems.push("a layer has a different number of keys than info.json".to_owned());
+    for layer in keymap.layers() {
+        let name = layer.display_name().unwrap_or_else(|| layer.name());
+        if layer.is_empty() && !layer.is_reserved() {
+            problems.push(format!("{name} has no bindings"));
+        } else if let Some(layout) = &layout
+            && !layer.is_empty()
+            && layer.len() != layout.len()
+        {
+            problems.push(format!(
+                "{name} has {} {}, expected {} {}",
+                layer.len(),
+                keys_word(layer.len()),
+                layout.len(),
+                keys_word(layout.len())
+            ));
+        }
     }
     let json_matches = match json_beside(&keymap_path, None) {
         Some(json_path) => match compare_json(&keymap, &json_path) {
@@ -405,6 +419,10 @@ fn validate(path: &Path) -> Result<Report, CliError> {
             value: Some(value),
         })
     }
+}
+
+fn keys_word(count: usize) -> &'static str {
+    if count == 1 { "key" } else { "keys" }
 }
 
 fn problems_text(value: &Value) -> String {

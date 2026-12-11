@@ -161,12 +161,14 @@ impl KeymapFile {
         self.source.get(span.clone())
     }
 
-    /// True when every non-empty layer has `layout_len` bindings.
+    /// True when every layer has `layout_len` bindings. An empty layer
+    /// counts only when it is reserved; a layer with no bindings and no
+    /// `status = "reserved"` does not match.
     #[must_use]
     pub fn matches_layout_len(&self, layout_len: usize) -> bool {
         self.layers
             .iter()
-            .all(|layer| layer.is_empty() || layer.len() == layout_len)
+            .all(|layer| (layer.is_empty() && layer.is_reserved()) || layer.len() == layout_len)
     }
 
     pub fn replace_binding(

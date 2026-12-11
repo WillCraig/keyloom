@@ -162,15 +162,19 @@ impl Editor {
         let expected = self.layout.len();
         let mut wrong = Vec::new();
         for layer in self.keymap.layers() {
-            if layer.is_empty() || layer.len() == expected {
+            if layer.is_reserved() && layer.is_empty() {
                 continue;
             }
             let name = layer.display_name().unwrap_or_else(|| layer.name());
-            wrong.push(format!(
-                "{name} has {} {}",
-                layer.len(),
-                keys_word(layer.len())
-            ));
+            if layer.is_empty() {
+                wrong.push(format!("{name} has no bindings"));
+            } else if layer.len() != expected {
+                wrong.push(format!(
+                    "{name} has {} {}",
+                    layer.len(),
+                    keys_word(layer.len())
+                ));
+            }
         }
         format!(
             "{}. The layout has {expected} {}. The file was not written.",
