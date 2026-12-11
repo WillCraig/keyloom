@@ -12,7 +12,7 @@ mod layout;
 mod modifiers;
 mod quick;
 
-pub use catalog::{KeyAction, action_for_binding, search_actions};
+pub use catalog::{KeyAction, action_for_binding, describe_binding, search_actions};
 pub use error::{EditError, LayoutError, ParseError};
 pub use history::{EditHistory, HistoryStep};
 pub use keymap::{BlankBinding, Directive, DirectiveKind, KeymapFile, Layer, LayerNotice};
