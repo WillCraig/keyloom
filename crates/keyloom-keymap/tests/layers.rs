@@ -230,6 +230,35 @@ fn fill_warns_only_when_the_layer_cannot_be_reached_or_cannot_return() {
 }
 
 #[test]
+fn a_comment_before_a_layer_number_still_links_the_layer() {
+    let linked = r#"
+#include <dt-bindings/zmk/keys.h>
+/ {
+    keymap {
+        base {
+            display-name = "Base";
+            bindings = < &mo /*c*/ 2 &kp A >;
+        };
+        upper {
+            display-name = "Up";
+            bindings = < &to 0 &kp B >;
+        };
+        extra1 {
+            display-name = "Red";
+            status = "reserved";
+        };
+    };
+};
+"#;
+    let mut file = KeymapFile::parse(linked).unwrap();
+    assert_eq!(file.binding(0, 0), Some("&mo /*c*/ 2"));
+    let notice = file.fill_layer(2, 1).unwrap();
+    assert_eq!(notice.warning(), None);
+    assert!(notice.reachable_from_base);
+    assert!(notice.returns_to_base);
+}
+
+#[test]
 fn filling_an_active_layer_or_a_missing_one_leaves_the_bytes() {
     let original = read_keymap("adv360/stock.keymap");
     let mut file = KeymapFile::parse(&original).unwrap();

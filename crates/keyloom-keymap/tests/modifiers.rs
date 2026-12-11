@@ -148,6 +148,19 @@ fn a_non_plain_kp_stays_until_a_style_can_read_its_key() {
 }
 
 #[test]
+fn a_comment_inside_a_kp_binding_still_supplies_its_key() {
+    let commented = SOURCE.replace("&kp Q", "&kp /*c*/ Q");
+    let mut file = KeymapFile::parse(&commented).unwrap();
+    assert_eq!(file.binding(0, 0), Some("&kp /*c*/ Q"));
+    assert_eq!(
+        apply(&mut file, 0, ModifierSet::only(0), ModifierStyle::Tap).unwrap(),
+        ModifierOutcome::Wrote(None)
+    );
+    assert_eq!(file.binding(0, 0), Some("&kp LS(Q)"));
+    assert_eq!(file.binding(0, 1), Some("&kp W"));
+}
+
+#[test]
 fn a_missing_modifier_key_leaves_the_bytes() {
     let original = read_keymap("adv360/stock.keymap");
     let mut file = KeymapFile::parse(&original).unwrap();

@@ -5,6 +5,8 @@
 
 use std::sync::OnceLock;
 
+use crate::keymap::without_comments;
+
 pub struct KeyAction {
     pub binding: String,
     pub title: String,
@@ -34,9 +36,11 @@ pub fn search_actions(query: &str) -> Vec<&'static KeyAction> {
 }
 
 /// The catalog row whose binding text matches `binding` exactly, after trim.
+/// Comments and extra whitespace in `binding` do not change the match.
 pub fn action_for_binding(binding: &str) -> Option<&'static KeyAction> {
-    let binding = binding.trim();
-    actions().iter().find(|action| action.binding == binding)
+    let cleaned = without_comments(binding);
+    let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    actions().iter().find(|action| action.binding == normalized)
 }
 
 fn actions() -> &'static [KeyAction] {
@@ -806,6 +810,16 @@ mod tests {
             assert_eq!(action.legend, legend, "{binding}");
             assert_eq!(key_label(binding), legend, "{binding}");
         }
+    }
+
+    #[test]
+    fn a_comment_inside_a_binding_still_finds_its_action() {
+        assert_eq!(action_for_binding("&kp /*c*/ Q").unwrap().title, "Q");
+        assert_eq!(
+            action_for_binding("&mo /*c*/ 2").unwrap().title,
+            "Hold layer 2"
+        );
+        assert_eq!(key_label("&kp /*c*/ Q"), "Q");
     }
 
     #[test]

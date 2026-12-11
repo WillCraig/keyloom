@@ -188,15 +188,40 @@ impl KeymapFile {
         if self.source.get(range.clone()) == Some(new_text) {
             return Ok(());
         }
+        let layer_len = self.layers[layer].len();
         let mut next = String::with_capacity(self.source.len() - range.len() + new_text.len());
         next.push_str(&self.source[..range.start]);
         next.push_str(new_text);
         next.push_str(&self.source[range.end..]);
         let parsed = Self::parse(&next).map_err(|_| EditError::Unstable)?;
         if parsed.layers.len() != self.layers.len()
+            || parsed
+                .layers
+                .get(layer)
+                .is_none_or(|item| item.len() != layer_len)
             || parsed.binding(layer, index) != Some(new_text)
         {
             return Err(EditError::Unstable);
+        }
+        for other_index in 0..layer_len {
+            if other_index != index
+                && parsed.binding(layer, other_index) != self.binding(layer, other_index)
+            {
+                return Err(EditError::Unstable);
+            }
+        }
+        for other in 0..self.layers.len() {
+            if other == layer {
+                continue;
+            }
+            if parsed.layers[other].len() != self.layers[other].len() {
+                return Err(EditError::Unstable);
+            }
+            for other_index in 0..self.layers[other].len() {
+                if parsed.binding(other, other_index) != self.binding(other, other_index) {
+                    return Err(EditError::Unstable);
+                }
+            }
         }
         let outside_before = range.start;
         let outside_after = self.source.len() - range.end;
@@ -517,7 +542,8 @@ fn layer_notice(file: &KeymapFile, layer: usize) -> LayerNotice {
 }
 
 fn layer_target(binding: &str) -> Option<usize> {
-    let mut parts = binding.split_whitespace();
+    let cleaned = without_comments(binding);
+    let mut parts = cleaned.split_whitespace();
     match parts.next()? {
         "&mo" | "&tog" | "&to" | "&lt" => parts.next()?.parse().ok(),
         _ => None,
@@ -626,6 +652,60 @@ struct Cell<'a> {
     comma: bool,
 }
 
+/// `text` with `/* ... */` and `//` comments removed. A removed block
+/// comment becomes one space so neighbouring tokens stay apart; a removed
+/// line comment keeps its newline. Quoted text is copied verbatim.
+pub(crate) fn without_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                out.push(b'"');
+                index += 1;
+                while index < bytes.len() {
+                    let byte = bytes[index];
+                    out.push(byte);
+                    index += 1;
+                    if byte == b'\\' && index < bytes.len() {
+                        out.push(bytes[index]);
+                        index += 1;
+                    } else if byte == b'"' {
+                        break;
+                    }
+                }
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                out.push(b' ');
+                index += 2;
+                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                {
+                    index += 1;
+                }
+                index = (index + 2).min(bytes.len());
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                if index < bytes.len() {
+                    out.push(b'\n');
+                    index += 1;
+                }
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    match String::from_utf8(out) {
+        Ok(text) => text,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    }
+}
+
 fn group_bindings(source: &str, cells: Node<'_>) -> Result<Vec<Range<usize>>, ()> {
     let mut items = Vec::new();
     let mut cursor = cells.walk();
@@ -638,7 +718,7 @@ fn group_bindings(source: &str, cells: Node<'_>) -> Result<Vec<Range<usize>>, ()
             kind: child.kind(),
             start: child.start_byte(),
             end: child.end_byte(),
-            comma: text.contains(','),
+            comma: without_comments(text).contains(','),
         });
     }
     let mut spans = Vec::new();
@@ -653,10 +733,22 @@ fn group_bindings(source: &str, cells: Node<'_>) -> Result<Vec<Range<usize>>, ()
             let start = cell.start;
             let mut end = cell.end;
             index += 1;
-            while index < items.len()
-                && !starts_next_binding(&items[index])
-                && items[index].kind != "comment"
-            {
+            while index < items.len() {
+                if items[index].kind == "comment" {
+                    let mut ahead = index;
+                    while ahead < items.len() && items[ahead].kind == "comment" {
+                        ahead += 1;
+                    }
+                    if ahead >= items.len() || starts_next_binding(&items[ahead]) {
+                        break;
+                    }
+                    end = items[ahead - 1].end;
+                    index = ahead;
+                    continue;
+                }
+                if starts_next_binding(&items[index]) {
+                    break;
+                }
                 end = items[index].end;
                 index += 1;
             }
@@ -788,6 +880,48 @@ mod tests {
         assert_eq!(file.binding(0, 2), Some("&msc MOVE_X(-64)"));
         assert!(file.layers()[1].is_reserved());
         assert!(file.layers()[1].is_empty());
+    }
+
+    #[test]
+    fn a_comment_inside_a_binding_stays_inside_its_span() {
+        let source = r"
+/ {
+    keymap {
+        default_layer {
+            bindings = <
+                &kp /* why */ A &kp B
+            >;
+        };
+    };
+};
+";
+        let mut file = KeymapFile::parse(source).unwrap();
+        assert_eq!(file.layers()[0].len(), 2);
+        assert_eq!(file.binding(0, 0), Some("&kp /* why */ A"));
+        assert_eq!(file.binding(0, 1), Some("&kp B"));
+
+        file.replace_binding(0, 0, "&kp Q").unwrap();
+        assert_eq!(file.layers()[0].len(), 2);
+        assert_eq!(file.binding(0, 0), Some("&kp Q"));
+        assert_eq!(file.binding(0, 1), Some("&kp B"));
+        assert!(!file.source().contains("/* why */"));
+
+        let mut file = KeymapFile::parse(source).unwrap();
+        file.replace_binding(0, 1, "&kp Z").unwrap();
+        assert_eq!(file.binding(0, 0), Some("&kp /* why */ A"));
+        assert_eq!(file.binding(0, 1), Some("&kp Z"));
+        assert!(file.source().contains("/* why */"));
+    }
+
+    #[test]
+    fn a_splice_that_changes_the_binding_count_is_unstable() {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        let before = file.source().to_owned();
+        assert_eq!(
+            file.replace_binding(0, 0, "&kp Q &kp R"),
+            Err(EditError::Unstable)
+        );
+        assert_eq!(file.source(), before);
     }
 
     #[test]
