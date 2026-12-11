@@ -1,5 +1,8 @@
+use std::fs::{File, OpenOptions};
+use std::io::{self, ErrorKind, Write as _};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tree_sitter::Node;
 
@@ -410,8 +413,93 @@ impl KeymapFile {
         Ok(layer_notice(self, layer))
     }
 
+    /// Atomically replace `path` with this file's bytes: write a sibling
+    /// temp file, fsync it, then rename it over the destination, so a
+    /// failure never leaves a truncated keymap behind.
+    ///
+    /// This write is unchecked. When the caller holds the bytes the file
+    /// had when it was opened or last saved, prefer
+    /// [`KeymapFile::write_if_unchanged`], which refuses to overwrite
+    /// external edits instead of silently discarding them.
+    ///
+    /// A symlinked destination is resolved first, so the rename updates
+    /// its target and leaves the link intact. Hard links do not survive a
+    /// rename-based save: other names for the old path keep the old bytes.
     pub fn write(&self, path: &Path) -> std::io::Result<()> {
-        std::fs::write(path, self.source.as_bytes())
+        self.write_atomic(path, None)
+    }
+
+    /// Atomically replace `path` with this file's bytes, but only when the
+    /// destination still holds exactly `expected` — the bytes captured
+    /// when the file was loaded or last saved.
+    ///
+    /// The bytes are re-read and compared immediately before the rename,
+    /// after the temp file is written and fsynced. A changed destination
+    /// is left untouched and the returned error says the file changed on
+    /// disk. A destination deleted since `expected` was captured counts
+    /// as changed and is not recreated.
+    pub fn write_if_unchanged(&self, path: &Path, expected: &[u8]) -> std::io::Result<()> {
+        self.write_atomic(path, Some(expected))
+    }
+
+    fn write_atomic(&self, path: &Path, expected: Option<&[u8]>) -> std::io::Result<()> {
+        let target = match std::fs::canonicalize(path) {
+            Ok(target) => target,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                if expected.is_some() {
+                    return Err(changed_on_disk());
+                }
+                path.to_path_buf()
+            }
+            Err(error) => return Err(error),
+        };
+        let dest_permissions = match std::fs::metadata(&target) {
+            Ok(metadata) => {
+                if metadata.permissions().readonly() {
+                    return Err(io::Error::new(
+                        ErrorKind::PermissionDenied,
+                        "the keymap is read-only",
+                    ));
+                }
+                Some(metadata.permissions())
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                if expected.is_some() {
+                    return Err(changed_on_disk());
+                }
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        let dir = target
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        let (mut temp_file, temp_path) = create_temp(&dir)?;
+        let mut cleanup = TempCleanup {
+            path: temp_path.clone(),
+            done: false,
+        };
+        temp_file.write_all(self.source.as_bytes())?;
+        if let Some(permissions) = &dest_permissions {
+            temp_file.set_permissions(permissions.clone())?;
+        }
+        temp_file.sync_all()?;
+        drop(temp_file);
+        if let Some(expected) = expected {
+            match std::fs::read(&target) {
+                Ok(current) if current == expected => {}
+                Ok(_) => return Err(changed_on_disk()),
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    return Err(changed_on_disk());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        std::fs::rename(&temp_path, &target)?;
+        cleanup.done = true;
+        sync_parent(&dir);
+        Ok(())
     }
 
     fn layer_names(&self) -> Vec<String> {
@@ -445,6 +533,58 @@ impl KeymapFile {
         Ok(())
     }
 }
+
+fn changed_on_disk() -> io::Error {
+    io::Error::new(
+        ErrorKind::InvalidData,
+        "the file changed on disk since it was loaded",
+    )
+}
+
+/// Remove the temp file unless the rename already consumed it.
+struct TempCleanup {
+    path: PathBuf,
+    done: bool,
+}
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn create_temp(dir: &Path) -> io::Result<(File, PathBuf)> {
+    for _ in 0..16 {
+        let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!(".keyloom-tmp-{}-{count}", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        ErrorKind::AlreadyExists,
+        "could not create a temporary file beside the keymap",
+    ))
+}
+
+/// Best-effort fsync of the directory so the rename itself survives a
+/// crash. The file is already replaced by the time this runs, so a
+/// failure here must not turn a successful save into a reported error.
+#[cfg(unix)]
+fn sync_parent(dir: &Path) {
+    if let Ok(dir_file) = File::open(dir) {
+        let _ = dir_file.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_parent(_dir: &Path) {}
 
 fn same_names(parsed: &KeymapFile, names: &[String]) -> bool {
     parsed.layers.len() == names.len()
@@ -746,6 +886,11 @@ fn walk_error<'a>(node: Node<'a>, found: &mut Option<Node<'a>>) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use super::{EditError, KeymapFile};
 
     const SAMPLE: &str = r#"
@@ -840,5 +985,154 @@ mod tests {
             Err(EditError::Unstable)
         );
         assert_eq!(file.source(), before);
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "keyloom-keymap-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("read dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn edited() -> KeymapFile {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        file.replace_binding(0, 0, "&kp Q").unwrap();
+        file
+    }
+
+    #[test]
+    fn checked_write_replaces_the_file_and_leaves_no_temp() {
+        let dir = temp_dir("checked-write");
+        let path = dir.join("board.keymap");
+        std::fs::write(&path, SAMPLE).unwrap();
+        let file = edited();
+        file.write_if_unchanged(&path, SAMPLE.as_bytes()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file.source());
+        assert_eq!(entries(&dir), ["board.keymap"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checked_write_refuses_a_same_length_external_edit() {
+        let dir = temp_dir("stale-same-length");
+        let path = dir.join("board.keymap");
+        std::fs::write(&path, SAMPLE).unwrap();
+        let external = SAMPLE.replacen("&kp A", "&kp Z", 1);
+        assert_eq!(external.len(), SAMPLE.len());
+        std::fs::write(&path, &external).unwrap();
+        let error = edited()
+            .write_if_unchanged(&path, SAMPLE.as_bytes())
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("changed on disk"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), external);
+        assert_eq!(entries(&dir), ["board.keymap"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checked_write_refuses_a_deleted_file() {
+        let dir = temp_dir("deleted");
+        let path = dir.join("board.keymap");
+        std::fs::write(&path, SAMPLE).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let error = edited()
+            .write_if_unchanged(&path, SAMPLE.as_bytes())
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(!path.exists());
+        assert_eq!(entries(&dir), [] as [String; 0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unchecked_write_creates_a_new_file_without_temp_residue() {
+        let dir = temp_dir("new-file");
+        let path = dir.join("board.keymap");
+        let file = edited();
+        file.write(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file.source());
+        assert_eq!(entries(&dir), ["board.keymap"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checked_write_refuses_a_read_only_file_and_leaves_it() {
+        let dir = temp_dir("read-only");
+        let path = dir.join("board.keymap");
+        std::fs::write(&path, SAMPLE).unwrap();
+        let saved_permissions = std::fs::metadata(&path).unwrap().permissions();
+        let mut permissions = saved_permissions.clone();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        let error = edited()
+            .write_if_unchanged(&path, SAMPLE.as_bytes())
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SAMPLE);
+        assert_eq!(entries(&dir), ["board.keymap"]);
+        std::fs::set_permissions(&path, saved_permissions).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checked_write_preserves_permission_bits() {
+        let dir = temp_dir("permissions");
+        let path = dir.join("board.keymap");
+        std::fs::write(&path, SAMPLE).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let file = edited();
+        file.write_if_unchanged(&path, SAMPLE.as_bytes()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file.source());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(entries(&dir), ["board.keymap"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checked_write_through_a_symlink_updates_the_target() {
+        let dir = temp_dir("symlink");
+        let target = dir.join("board.keymap");
+        let link = dir.join("link.keymap");
+        std::fs::write(&target, SAMPLE).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let file = edited();
+        file.write_if_unchanged(&link, SAMPLE.as_bytes()).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), file.source());
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), file.source());
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(entries(&dir), ["board.keymap", "link.keymap"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -259,7 +259,8 @@ fn set(
     let layout = read_layout(path)?;
     let index = resolve_key(&keymap, layout.as_ref(), layer, key)?;
     let before = keymap.binding(layer, index).unwrap_or("").to_owned();
-    let before_bytes = keymap.source().len();
+    let expected = keymap.source().to_owned();
+    let before_bytes = expected.len();
     keymap
         .replace_binding(layer, index, binding)
         .map_err(|error| failed(error.to_string()))?;
@@ -267,8 +268,13 @@ fn set(
     let changed = keymap.source().len() != before_bytes || before != after;
     let wrote = if changed && !dry_run {
         keymap
-            .write(path)
-            .map_err(|error| failed(format!("save failed: {error}")))?;
+            .write_if_unchanged(path, expected.as_bytes())
+            .map_err(|error| {
+                failed(format!(
+                    "layer {layer} key {index} at {}: save failed: {error}",
+                    path.display()
+                ))
+            })?;
         true
     } else {
         false
