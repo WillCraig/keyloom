@@ -488,6 +488,50 @@ fn validate_accepts_the_fixture_corpus() {
 }
 
 #[test]
+fn validate_rejects_a_layer_with_no_bindings() {
+    let dir = temp_dir("no-bindings");
+    let path = dir.join("board.keymap");
+    std::fs::write(
+        &path,
+        std::fs::read(fixture("synthetic/missing-bindings.keymap")).expect("fixture"),
+    )
+    .expect("copy");
+    let path_str = path.to_str().expect("utf8");
+
+    let (code, stdout, _) = run(&[
+        "validate",
+        fixture("synthetic/missing-bindings.keymap")
+            .to_str()
+            .expect("utf8"),
+        "--json",
+    ]);
+    assert_eq!(code, 1, "{stdout}");
+    assert!(stdout.contains("\"ok\": false"), "{stdout}");
+    assert!(stdout.contains("Broken has no bindings"), "{stdout}");
+    assert!(!stdout.contains("Spare has no bindings"), "{stdout}");
+
+    std::fs::write(
+        dir.join("info.json"),
+        r#"{"layouts":{"LAYOUT":{"layout":[{"label":"A","x":0,"y":0},{"label":"B","x":1,"y":0}]}}}"#,
+    )
+    .expect("info");
+    let (code, stdout, stderr) = run(&["validate", path_str, "--json"]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(stdout.contains("\"layout_matches\": false"), "{stdout}");
+    assert!(stdout.contains("Broken has no bindings"), "{stdout}");
+    assert!(!stdout.contains("Spare has no bindings"), "{stdout}");
+    assert!(!stdout.contains("Base has"), "{stdout}");
+
+    let (code, stdout, stderr) = run(&["validate", path_str]);
+    assert_eq!(code, 1, "{stdout}{stderr}");
+    assert!(
+        stdout.contains("Broken has no bindings") || stderr.contains("Broken has no bindings"),
+        "{stdout}{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn the_binary_runs_every_subcommand() {
     let dir = temp_dir("e2e");
     let path = write_tiny(&dir);

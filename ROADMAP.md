@@ -162,7 +162,7 @@ The same binary and the same keymap crate answer scripts and agents. `skills/key
 | `get` | One binding. `--key` is a position, or a case-insensitive exact match on the binding, the short label, the `info.json` legend, or the second token. |
 | `set` | Splices one binding. `--dry-run` prints the result and does not write. A failed edit does not write. |
 | `diff` | Compares binding strings with a sibling or explicit `keymap.json`. Exact text. A missing file reports that there is nothing to compare. |
-| `validate` | Exits 1 when a layer length disagrees with sibling `info.json`, or when `keymap.json` disagrees. A missing sibling is skipped, not treated as the bundled Advantage360 layout. |
+| `validate` | Exits 1 when a non-reserved layer has no bindings, when a layer length disagrees with sibling `info.json`, or when `keymap.json` disagrees. A missing sibling skips the length check, not treated as the bundled Advantage360 layout. |
 | `render` | One SVG or PNG of every layer. SVG includes the layer title and the key label. PNG is the rectangles. A missing or mismatched layout becomes a grid. |
 | `import` | Finds the one `.keymap` in the start directory or a subdirectory up to three levels down, skipping names that start with `.` and directories named `target`. `--out` copies those bytes. It does not copy `info.json` and it does not flash. Two keymaps is an error. |
 | `help` | Prints the usage. `--json` and `--dry-run` may appear anywhere. |

@@ -1,0 +1,18 @@
+/ {
+    keymap {
+        compatible = "zmk,keymap";
+        default_layer {
+            display-name = "Base";
+            bindings = <
+                &kp A &kp B
+            >;
+        };
+        broken_layer {
+            display-name = "Broken";
+        };
+        spare_layer {
+            display-name = "Spare";
+            status = "reserved";
+        };
+    };
+};
