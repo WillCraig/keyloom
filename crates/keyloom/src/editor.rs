@@ -673,7 +673,10 @@ impl Editor {
             cx.notify();
             return;
         }
-        match self.keymap.write(&self.path) {
+        match self
+            .keymap
+            .write_if_unchanged(&self.path, self.disk.as_bytes())
+        {
             Ok(()) => {
                 self.disk = self.keymap.source().to_owned();
                 self.status = "Saved".into();
@@ -2438,6 +2441,36 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
         })
         .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn a_stale_save_is_refused_and_external_bytes_stay(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("save-stale");
+        let (handle, editor) = open_editor(cx, &path);
+        // An external edit lands while the window is open.
+        let external = original.replacen("&kp EQUAL", "&kp ZZZZZ", 1);
+        assert_ne!(external, original);
+        std::fs::write(&path, &external).expect("external edit");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-0", cx);
+            replace_binding(window, "&kp Q", cx);
+            window.click("save", cx);
+            let status = window.find("status").label().unwrap_or_default().to_owned();
+            assert!(status.starts_with("Base key 0: Save failed:"), "{status}");
+            assert!(status.contains("changed on disk"), "{status}");
+            assert!(status.contains("The file was not written."), "{status}");
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            // The baseline was not rolled forward, so saving again refuses.
+            window.click("save", cx);
+            let status = window.find("status").label().unwrap_or_default().to_owned();
+            assert!(status.contains("changed on disk"), "{status}");
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+        })
+        .expect("window");
+        assert_eq!(std::fs::read_to_string(&path).expect("keymap"), external);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
