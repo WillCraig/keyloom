@@ -893,17 +893,45 @@ impl Editor {
                 continue;
             };
             let key = &self.layout.keys()[index];
+            let binding = if aligned {
+                self.keymap.binding(layer, index)
+            } else {
+                None
+            };
             let label = if aligned {
-                self.keymap.binding(layer, index).map_or_default(key_label)
+                binding.map_or_default(key_label)
             } else {
                 key.legend.clone()
             };
+            let plain = if aligned {
+                match binding {
+                    Some(binding) => {
+                        let legend = key_label(binding);
+                        let raw = binding.trim();
+                        action_for_binding(binding)
+                            .map(|action| action.title.clone())
+                            .filter(|title| !title.trim().is_empty())
+                            .or_else(|| (!legend.trim().is_empty()).then(|| legend.clone()))
+                            .or_else(|| (!raw.is_empty()).then(|| raw.to_owned()))
+                            .unwrap_or_else(|| "unbound".to_owned())
+                    }
+                    None => "unbound".to_owned(),
+                }
+            } else if label.trim().is_empty() {
+                "unbound".to_owned()
+            } else {
+                label.clone()
+            };
+            let accessible_label =
+                SharedString::from(format!("{}: {plain}", self.key_place(index)));
             let chosen = selected == Some(index);
             let left = PAD + (center_x - key.w / 2.0) * unit;
             let top = PAD + (center_y - key.h / 2.0) * unit;
             keys.push(
                 div()
                     .id(SharedString::from(format!("key-{index}")))
+                    .role(Role::Button)
+                    .aria_label(accessible_label)
                     .absolute()
                     .left(px(left))
                     .top(px(top))
@@ -2158,6 +2186,20 @@ mod tests {
         assert!(key.bounds().size.width > px(0.));
         assert!(window.find("key-75").bounds().size.width > px(0.));
         assert!(window.try_find("key-76").is_none());
+        for index in 0..76 {
+            let key = window.find(format!("key-{index}"));
+            assert_eq!(key.role(), Some(Role::Button), "key-{index}");
+            assert!(
+                key.label().is_some_and(|label| !label.trim().is_empty()),
+                "key-{index} label: {:?}",
+                key.label()
+            );
+        }
+        assert_eq!(window.find("key-0").label(), Some("Base key 0: Equals"));
+        assert_eq!(
+            window.find("key-20").label(),
+            Some("Base key 20: Do nothing")
+        );
         assert_eq!(window.find("undo").label(), Some("Undo"));
         assert_eq!(window.find("redo").label(), Some("Redo"));
         assert_eq!(window.find("save").label(), Some("Save"));
@@ -2177,6 +2219,58 @@ mod tests {
         assert!(window.find("find-key").visible());
         assert!(window.find("hint").visible());
         assert!(window.find("binding").visible());
+    }
+
+    #[gpui_kit::test]
+    fn keycaps_name_the_layer_key_and_binding(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("key-names");
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("key-0").label(), Some("Base key 0: Equals"));
+            assert_eq!(window.find("key-20").role(), Some(Role::Button));
+
+            window.click("layer-2", cx);
+            window.render_frame(cx);
+            assert_eq!(editor.read(cx).layer, 2);
+            assert_eq!(window.find("key-14").role(), Some(Role::Button));
+            assert_eq!(
+                window.find("key-14").label(),
+                Some("Fn key 14: Same as the layer below")
+            );
+
+            window.click("layer-1", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("key-0").label(), Some("Kp key 0: Equals"));
+
+            window.click("layer-4", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("key-0").label(), Some("Red key 0: unbound"));
+            for index in 0..76 {
+                let key = window.find(format!("key-{index}"));
+                assert_eq!(key.role(), Some(Role::Button), "key-{index}");
+                assert!(
+                    key.label()
+                        .is_some_and(|label| label.ends_with(": unbound")),
+                    "key-{index} label: {:?}",
+                    key.label()
+                );
+            }
+
+            window.click("layer-0", cx);
+            window.render_frame(cx);
+            window.click("key-15", cx);
+            window.click("mod-lshft", cx);
+            window.click("style-tap", cx);
+            window.render_frame(cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 15), Some("&kp LS(Q)"));
+            assert_eq!(window.find("key-15").role(), Some(Role::Button));
+            assert_eq!(window.find("key-15").label(), Some("Base key 15: LS(Q)"));
+        })
+        .expect("window");
+        assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn assert_zoom_range(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
