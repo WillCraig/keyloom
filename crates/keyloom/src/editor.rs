@@ -11,8 +11,9 @@ use gpui_kit::{
 use keyloom_keymap::{
     BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, LetterLayout,
     ModifierOutcome, ModifierSet, ModifierStyle, ParseError, PhysicalLayout, QuickPreview,
-    ReplacePreview, action_for_binding, alt_gui_preview, function_preview, function_row_available,
-    key_label, letter_preview, modifier_list, replace_preview, search_actions, transparent_preview,
+    ReplacePreview, action_for_binding, alt_gui_preview, describe_binding, function_preview,
+    function_row_available, key_label, letter_preview, modifier_list, replace_preview,
+    search_actions, transparent_preview,
 };
 
 const UNIT: f32 = 50.0;
@@ -234,7 +235,9 @@ impl Editor {
                 }
                 true
             }
-            Err(error @ (EditError::Rejected | EditError::Unstable | EditError::Unavailable)) => {
+            Err(
+                error @ (EditError::Rejected(_) | EditError::Unstable | EditError::Unavailable),
+            ) => {
                 self.status = self.report(&format!(
                     "{}: {error}. The file was not written.",
                     self.key_place(index)
@@ -977,7 +980,7 @@ impl Editor {
     }
 
     fn binding_note(&self, cx: &App) -> Vec<gpui_kit::AnyElement> {
-        let Some(action) = action_for_binding(&self.field_text(cx)) else {
+        let Some(action) = describe_binding(&self.field_text(cx)) else {
             return Vec::new();
         };
         let title = action.title.clone();
@@ -1530,15 +1533,19 @@ fn guide_is_dismissed(keymap: &Path) -> bool {
 fn layout_mismatch_for(keymap: &KeymapFile, expected: usize) -> String {
     let mut wrong = Vec::new();
     for layer in keymap.layers() {
-        if layer.is_empty() || layer.len() == expected {
+        if layer.is_reserved() && layer.is_empty() {
             continue;
         }
         let name = layer.display_name().unwrap_or_else(|| layer.name());
-        wrong.push(format!(
-            "{name} has {} {}",
-            layer.len(),
-            keys_word(layer.len())
-        ));
+        if layer.is_empty() {
+            wrong.push(format!("{name} has no bindings"));
+        } else if layer.len() != expected {
+            wrong.push(format!(
+                "{name} has {} {}",
+                layer.len(),
+                keys_word(layer.len())
+            ));
+        }
     }
     format!(
         "{}. The layout has {expected} {}. The file was not written.",
@@ -2226,6 +2233,7 @@ mod tests {
             assert_eq!(editor.read(cx).keymap.binding(0, 15), Some("&kp Q"));
             window.click("style-tap", cx);
             assert_eq!(window.find("binding").value(), Some("&kp LS(Q)"));
+            assert_eq!(window.find("binding-name").label(), Some("Left shift+Q"));
             let edited = with_disk("Edited");
             assert_eq!(window.find("status").label(), Some(edited.as_str()));
             window.click("save", cx);
@@ -2253,9 +2261,17 @@ mod tests {
             window.click("mod-lctrl", cx);
             window.click("style-sticky", cx);
             assert_eq!(window.find("binding").value(), Some("&sk LSHFT"));
+            assert_eq!(
+                window.find("binding-name").label(),
+                Some("Sticky left shift")
+            );
             window.click("undo", cx);
             window.click("style-hold", cx);
             assert_eq!(window.find("binding").value(), Some("&mt LSHFT Q"));
+            assert_eq!(
+                window.find("binding-name").label(),
+                Some("Hold left shift, tap Q")
+            );
             window.click("undo", cx);
 
             window.click("style-tap", cx);
@@ -2386,7 +2402,7 @@ mod tests {
             assert_eq!(
                 window.find("status").label(),
                 Some(
-                    "Base key 0: the edit did not parse back as the same binding. The file was not written."
+                    "Base key 0: &kp wants 1 argument, got 3. The file was not written."
                 )
             );
             assert_eq!(editor.read(cx).selected, Some(0));

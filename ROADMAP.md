@@ -30,7 +30,8 @@ File-mode Next slices 1 to 9 have shipped in the GPUI editor, in slice order as 
 - [x] Advantage360 Pro firmware safety gates (#32).
 - [x] Windows tests and the Windows build pass on GitHub-hosted runners.
 - [ ] Windows check no longer allowed to fail, and added to branch protection (#45).
-- [ ] `--version` (#43) and the git-derived versioning rule (#47).
+- [x] `--version` (#43): reports the package version and the short git SHA.
+- [ ] The git-derived versioning rule (#47).
 - [ ] Early command-line release for Mac, Linux, and Windows with checksums, plus an AUR package for Arch and Omarchy (#50).
 - [x] Slice 9: replace the open file with another keymap (#44).
 - [ ] `macros.dtsi` editor without a 12-macro cap, and structured editors for home-row mods, tap dance, and mod-morph, while preserving raw round-tripping.
@@ -106,7 +107,7 @@ The stock and mouse fixtures have eight layers. Four are active: Base, Kp, Fn, M
 
 Clicking a key copies its binding into the Binding field, selects that text, and focuses the field. The next typed characters replace the raw binding. Save writes the file. Undo and Redo do not. A rejected edit leaves the previous bytes in place and blocks the layer change, the key change, and the save that tried to commit it.
 
-A binding is accepted when, after trim, it is non-empty, contains none of `< > ; { }` or a newline, and starts with `&` or an ASCII letter or `_`. The splice reparses. The same layer count, the same binding text at that index, and the same bytes outside the span are required. Otherwise the error is `the edit did not parse back as the same binding` or `a binding must be a behavior or a macro call, with no < > ; or newline`. The status line shows that sentence. A failed save shows `Save failed:` and the OS error. Neither line names the layer or the key, and neither line says whether the file on disk changed.
+A binding is accepted when, after trim, it is non-empty, contains none of `< > ; { }` or a newline, and starts with `&` or an ASCII letter or `_`. A behavior keyloom names (`&kp`, `&mo`, `&lt`, and the rest of the table in `keymap.rs`) must also have exactly the arguments it takes — `&bt BT_SEL` takes two, the other `&bt` commands one — while an unknown behavior or macro keeps the permissive rule so a hand-written macro still round-trips. The splice reparses. The same layer count, the same binding text at that index, and the same bytes outside the span are required. Otherwise the error is `the edit did not parse back as the same binding`, `a binding must be a behavior or a macro call, with no < > ; or newline`, or a wrong-count message naming the behavior, such as `&mo wants 1 argument, got 0`. The status line shows that sentence. A failed save shows `Save failed:` and the OS error. Neither line names the layer or the key, and neither line says whether the file on disk changed.
 
 `EditHistory` keeps the newest 100 full-file snapshots. A real edit drops the redo branch. Recording identical bytes does not. Undo and Redo put a snapshot back. A snapshot that does not parse is dropped and the current bytes stay. The buttons say Undo and Redo. There is no keyboard shortcut for them, and no previous or next key.
 
@@ -161,7 +162,7 @@ The same binary and the same keymap crate answer scripts and agents. `skills/key
 | `get` | One binding. `--key` is a position, or a case-insensitive exact match on the binding, the short label, the `info.json` legend, or the second token. |
 | `set` | Splices one binding. `--dry-run` prints the result and does not write. A failed edit does not write. |
 | `diff` | Compares binding strings with a sibling or explicit `keymap.json`. Exact text. A missing file reports that there is nothing to compare. |
-| `validate` | Exits 1 when a layer length disagrees with sibling `info.json`, or when `keymap.json` disagrees. A missing sibling is skipped, not treated as the bundled Advantage360 layout. |
+| `validate` | Exits 1 when a non-reserved layer has no bindings, when a layer length disagrees with sibling `info.json`, or when `keymap.json` disagrees. A missing sibling skips the length check, not treated as the bundled Advantage360 layout. |
 | `render` | One SVG or PNG of every layer. SVG includes the layer title and the key label. PNG is the rectangles. A missing or mismatched layout becomes a grid. |
 | `import` | Finds the one `.keymap` in the start directory or a subdirectory up to three levels down, skipping names that start with `.` and directories named `target`. `--out` copies those bytes. It does not copy `info.json` and it does not flash. Two keymaps is an error. |
 | `help` | Prints the usage. `--json` and `--dry-run` may appear anywhere. |
