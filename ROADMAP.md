@@ -30,7 +30,8 @@ File-mode Next slices 1 to 8 have shipped in the GPUI editor, in slice order as 
 - [x] Advantage360 Pro firmware safety gates (#32).
 - [x] Windows tests and the Windows build pass on GitHub-hosted runners.
 - [ ] Windows check no longer allowed to fail, and added to branch protection (#45).
-- [ ] `--version` (#43) and the git-derived versioning rule (#47).
+- [x] `--version` (#43): reports the package version and the short git SHA.
+- [ ] The git-derived versioning rule (#47).
 - [ ] Early command-line release for Mac, Linux, and Windows with checksums, plus an AUR package for Arch and Omarchy (#50).
 - [ ] Slice 9: replace the open file with another keymap (#44).
 - [ ] `macros.dtsi` editor without a 12-macro cap, and structured editors for home-row mods, tap dance, and mod-morph, while preserving raw round-tripping.
