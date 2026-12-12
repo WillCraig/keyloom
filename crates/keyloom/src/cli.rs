@@ -23,6 +23,7 @@ usage:
   keyloom validate <file.keymap>
   keyloom render <file.keymap> --out <layout.svg|layout.png>
   keyloom import <config-dir> [--out <file.keymap>]
+  keyloom --version
   keyloom help
 Flags --json and --dry-run can sit anywhere. A numeric --key is a position.
 ";
@@ -51,6 +52,7 @@ struct Report {
 
 enum Command {
     Help,
+    Version,
     Gui(PathBuf),
     Inspect(PathBuf),
     Get {
@@ -81,12 +83,11 @@ enum Command {
 
 pub fn launch(args: &[String]) -> Launch {
     let (json, dry_run, rest) = split_globals(args);
-    if rest
-        .iter()
-        .any(|arg| arg == "--help" || arg == "-h" || arg == "help")
-        && rest.len() == 1
-    {
+    if rest.len() == 1 && (rest[0] == "--help" || rest[0] == "-h" || rest[0] == "help") {
         return finish(json, Ok(help_report()));
+    }
+    if rest.len() == 1 && (rest[0] == "--version" || rest[0] == "-V" || rest[0] == "version") {
+        return finish(json, Ok(version_report()));
     }
     if rest.is_empty() {
         if json {
@@ -157,9 +158,17 @@ fn help_report() -> Report {
     }
 }
 
+fn version_report() -> Report {
+    Report {
+        value: json!({"ok": true, "command": "version", "version": crate::VERSION}),
+        human: format!("keyloom {}", crate::VERSION),
+    }
+}
+
 fn perform(command: Command, dry_run: bool) -> Result<Report, CliError> {
     match command {
         Command::Help => Ok(help_report()),
+        Command::Version => Ok(version_report()),
         Command::Gui(_) => Err(failed("internal: the window is not a file command")),
         Command::Inspect(path) => inspect(&path),
         Command::Get { keymap, layer, key } => get(&keymap, layer, &key),
@@ -705,6 +714,12 @@ fn parse(args: &[String]) -> Result<Command, CliError> {
             return Ok(Command::Help);
         }
         return Err(usage("help takes no other arguments"));
+    }
+    if head == "version" || head == "--version" || head == "-V" {
+        if args.is_empty() {
+            return Ok(Command::Version);
+        }
+        return Err(usage("version takes no other arguments"));
     }
     match head.as_str() {
         "inspect" => Ok(Command::Inspect(one_path(&mut args, "inspect")?)),
