@@ -5,6 +5,7 @@
 
 use std::sync::OnceLock;
 
+use crate::keymap::without_comments;
 use crate::label::{key_label, keycode_label, modifier_for_keycode, plain_token, unwrap_modifiers};
 
 pub struct KeyAction {
@@ -36,9 +37,11 @@ pub fn search_actions(query: &str) -> Vec<&'static KeyAction> {
 }
 
 /// The catalog row whose binding text matches `binding` exactly, after trim.
+/// Comments and extra whitespace in `binding` do not change the match.
 pub fn action_for_binding(binding: &str) -> Option<&'static KeyAction> {
-    let binding = binding.trim();
-    actions().iter().find(|action| action.binding == binding)
+    let cleaned = without_comments(binding);
+    let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    actions().iter().find(|action| action.binding == normalized)
 }
 
 /// A plain-language name for a binding already in a file, owned so that
@@ -853,8 +856,18 @@ const ROWS: &[(&str, &str, &str, &str, &str, bool)] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::{action_for_binding, describe_binding, search_actions};
-    use crate::key_label;
+    use super::{action_for_binding, actions, describe_binding, search_actions};
+    use crate::{KeymapFile, key_label};
+
+    #[test]
+    fn every_catalog_binding_passes_binding_validation() {
+        const SAMPLE: &str = "\n/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            display-name = \"Base\";\n            bindings = <&kp A>;\n        };\n    };\n};\n";
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        for action in actions() {
+            let result = file.replace_binding(0, 0, &action.binding);
+            assert!(result.is_ok(), "{}: {:?}", action.binding, result.err());
+        }
+    }
 
     #[test]
     fn an_empty_search_offers_a_short_start_list() {
@@ -927,6 +940,16 @@ mod tests {
             assert_eq!(action.legend, legend, "{binding}");
             assert_eq!(key_label(binding), legend, "{binding}");
         }
+    }
+
+    #[test]
+    fn a_comment_inside_a_binding_still_finds_its_action() {
+        assert_eq!(action_for_binding("&kp /*c*/ Q").unwrap().title, "Q");
+        assert_eq!(
+            action_for_binding("&mo /*c*/ 2").unwrap().title,
+            "Hold layer 2"
+        );
+        assert_eq!(key_label("&kp /*c*/ Q"), "Q");
     }
 
     #[test]

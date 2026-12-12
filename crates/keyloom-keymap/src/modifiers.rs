@@ -5,7 +5,7 @@
 //! through [`KeymapFile::replace_binding`], so a rejected splice leaves them.
 
 use crate::error::EditError;
-use crate::keymap::KeymapFile;
+use crate::keymap::{KeymapFile, without_comments};
 
 const RAW_FIELD: &str = "The raw field is the editor for that binding.";
 const PICK_MODIFIER: &str = "Pick a modifier.";
@@ -191,7 +191,8 @@ fn tap_form(keycode: &str, chosen: &[Modifier]) -> String {
 }
 
 fn base_keycode(binding: &str) -> Option<String> {
-    let rest = binding.trim().strip_prefix("&kp")?.trim();
+    let cleaned = without_comments(binding);
+    let rest = cleaned.trim().strip_prefix("&kp")?.trim();
     if rest.is_empty() {
         return None;
     }

@@ -24,6 +24,7 @@ usage:
   keyloom render <file.keymap> --out <layout.svg|layout.png>
   keyloom import <config-dir> [--out <file.keymap>]
   keyloom help
+  keyloom --version
 Flags --json and --dry-run can sit anywhere. A numeric --key is a position.
 ";
 
@@ -51,6 +52,7 @@ struct Report {
 
 enum Command {
     Help,
+    Version,
     Gui(PathBuf),
     Inspect(PathBuf),
     Get {
@@ -87,6 +89,13 @@ pub fn launch(args: &[String]) -> Launch {
         && rest.len() == 1
     {
         return finish(json, Ok(help_report()));
+    }
+    if rest
+        .iter()
+        .any(|arg| arg == "--version" || arg == "-V" || arg == "version")
+        && rest.len() == 1
+    {
+        return finish(json, Ok(version_report()));
     }
     if rest.is_empty() {
         if json {
@@ -157,9 +166,35 @@ fn help_report() -> Report {
     }
 }
 
+fn git_sha() -> Option<&'static str> {
+    match option_env!("KEYLOOM_GIT_SHA") {
+        Some(sha) if !sha.is_empty() => Some(sha),
+        _ => None,
+    }
+}
+
+fn version_report() -> Report {
+    let version = env!("CARGO_PKG_VERSION");
+    let sha = git_sha();
+    let human = match sha {
+        Some(sha) => format!("keyloom {version} ({sha})"),
+        None => format!("keyloom {version}"),
+    };
+    Report {
+        value: json!({
+            "ok": true,
+            "command": "version",
+            "version": version,
+            "git_sha": sha,
+        }),
+        human,
+    }
+}
+
 fn perform(command: Command, dry_run: bool) -> Result<Report, CliError> {
     match command {
         Command::Help => Ok(help_report()),
+        Command::Version => Ok(version_report()),
         Command::Gui(_) => Err(failed("internal: the window is not a file command")),
         Command::Inspect(path) => inspect(&path),
         Command::Get { keymap, layer, key } => get(&keymap, layer, &key),
@@ -365,8 +400,22 @@ fn validate(path: &Path) -> Result<Report, CliError> {
     let layout_matches = layout
         .as_ref()
         .map(|item| keymap.matches_layout_len(item.len()));
-    if layout_matches == Some(false) {
-        problems.push("a layer has a different number of keys than info.json".to_owned());
+    for layer in keymap.layers() {
+        let name = layer.display_name().unwrap_or_else(|| layer.name());
+        if layer.is_empty() && !layer.is_reserved() {
+            problems.push(format!("{name} has no bindings"));
+        } else if let Some(layout) = &layout
+            && !layer.is_empty()
+            && layer.len() != layout.len()
+        {
+            problems.push(format!(
+                "{name} has {} {}, expected {} {}",
+                layer.len(),
+                keys_word(layer.len()),
+                layout.len(),
+                keys_word(layout.len())
+            ));
+        }
     }
     let json_matches = match json_beside(&keymap_path, None) {
         Some(json_path) => match compare_json(&keymap, &json_path) {
@@ -405,6 +454,10 @@ fn validate(path: &Path) -> Result<Report, CliError> {
             value: Some(value),
         })
     }
+}
+
+fn keys_word(count: usize) -> &'static str {
+    if count == 1 { "key" } else { "keys" }
 }
 
 fn problems_text(value: &Value) -> String {
@@ -705,6 +758,12 @@ fn parse(args: &[String]) -> Result<Command, CliError> {
             return Ok(Command::Help);
         }
         return Err(usage("help takes no other arguments"));
+    }
+    if head == "version" || head == "--version" || head == "-V" {
+        if args.is_empty() {
+            return Ok(Command::Version);
+        }
+        return Err(usage("version takes no other arguments"));
     }
     match head.as_str() {
         "inspect" => Ok(Command::Inspect(one_path(&mut args, "inspect")?)),

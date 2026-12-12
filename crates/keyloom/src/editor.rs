@@ -162,15 +162,19 @@ impl Editor {
         let expected = self.layout.len();
         let mut wrong = Vec::new();
         for layer in self.keymap.layers() {
-            if layer.is_empty() || layer.len() == expected {
+            if layer.is_reserved() && layer.is_empty() {
                 continue;
             }
             let name = layer.display_name().unwrap_or_else(|| layer.name());
-            wrong.push(format!(
-                "{name} has {} {}",
-                layer.len(),
-                keys_word(layer.len())
-            ));
+            if layer.is_empty() {
+                wrong.push(format!("{name} has no bindings"));
+            } else if layer.len() != expected {
+                wrong.push(format!(
+                    "{name} has {} {}",
+                    layer.len(),
+                    keys_word(layer.len())
+                ));
+            }
         }
         format!(
             "{}. The layout has {expected} {}. The file was not written.",
@@ -221,7 +225,9 @@ impl Editor {
                 }
                 true
             }
-            Err(error @ (EditError::Rejected | EditError::Unstable | EditError::Unavailable)) => {
+            Err(
+                error @ (EditError::Rejected(_) | EditError::Unstable | EditError::Unavailable),
+            ) => {
                 self.status = self.report(&format!(
                     "{}: {error}. The file was not written.",
                     self.key_place(index)
@@ -2052,7 +2058,7 @@ mod tests {
             assert_eq!(
                 window.find("status").label(),
                 Some(
-                    "Base key 0: the edit did not parse back as the same binding. The file was not written."
+                    "Base key 0: &kp wants 1 argument, got 3. The file was not written."
                 )
             );
             assert_eq!(editor.read(cx).selected, Some(0));

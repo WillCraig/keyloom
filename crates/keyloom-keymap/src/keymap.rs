@@ -161,12 +161,14 @@ impl KeymapFile {
         self.source.get(span.clone())
     }
 
-    /// True when every non-empty layer has `layout_len` bindings.
+    /// True when every layer has `layout_len` bindings. An empty layer
+    /// counts only when it is reserved; a layer with no bindings and no
+    /// `status = "reserved"` does not match.
     #[must_use]
     pub fn matches_layout_len(&self, layout_len: usize) -> bool {
         self.layers
             .iter()
-            .all(|layer| layer.is_empty() || layer.len() == layout_len)
+            .all(|layer| (layer.is_empty() && layer.is_reserved()) || layer.len() == layout_len)
     }
 
     pub fn replace_binding(
@@ -182,21 +184,44 @@ impl KeymapFile {
             .and_then(|item| item.spans.get(index))
             .cloned()
             .ok_or(EditError::OutOfRange)?;
-        if !acceptable_binding(new_text) {
-            return Err(EditError::Rejected);
-        }
+        acceptable_binding(new_text)?;
         if self.source.get(range.clone()) == Some(new_text) {
             return Ok(());
         }
+        let layer_len = self.layers[layer].len();
         let mut next = String::with_capacity(self.source.len() - range.len() + new_text.len());
         next.push_str(&self.source[..range.start]);
         next.push_str(new_text);
         next.push_str(&self.source[range.end..]);
         let parsed = Self::parse(&next).map_err(|_| EditError::Unstable)?;
         if parsed.layers.len() != self.layers.len()
+            || parsed
+                .layers
+                .get(layer)
+                .is_none_or(|item| item.len() != layer_len)
             || parsed.binding(layer, index) != Some(new_text)
         {
             return Err(EditError::Unstable);
+        }
+        for other_index in 0..layer_len {
+            if other_index != index
+                && parsed.binding(layer, other_index) != self.binding(layer, other_index)
+            {
+                return Err(EditError::Unstable);
+            }
+        }
+        for other in 0..self.layers.len() {
+            if other == layer {
+                continue;
+            }
+            if parsed.layers[other].len() != self.layers[other].len() {
+                return Err(EditError::Unstable);
+            }
+            for other_index in 0..self.layers[other].len() {
+                if parsed.binding(other, other_index) != self.binding(other, other_index) {
+                    return Err(EditError::Unstable);
+                }
+            }
         }
         let outside_before = range.start;
         let outside_after = self.source.len() - range.end;
@@ -229,9 +254,7 @@ impl KeymapFile {
         let mut planned = Vec::with_capacity(edits.len());
         for (index, text) in edits {
             let text = text.trim();
-            if !acceptable_binding(text) {
-                return Err(EditError::Rejected);
-            }
+            acceptable_binding(text)?;
             let Some(slot) = seen.get_mut(*index) else {
                 return Err(EditError::OutOfRange);
             };
@@ -340,7 +363,9 @@ impl KeymapFile {
         if display_name.is_empty()
             || display_name.contains(['"', '\\', '\n', '\r', '<', '>', ';', '{', '}'])
         {
-            return Err(EditError::Rejected);
+            return Err(EditError::Rejected(
+                "a binding must be a behavior or a macro call, with no < > ; or newline".to_owned(),
+            ));
         }
         let Some(item) = self.layers.get(layer) else {
             return Err(EditError::OutOfRange);
@@ -517,11 +542,13 @@ fn layer_notice(file: &KeymapFile, layer: usize) -> LayerNotice {
 }
 
 fn layer_target(binding: &str) -> Option<usize> {
-    let mut parts = binding.split_whitespace();
-    match parts.next()? {
-        "&mo" | "&tog" | "&to" | "&lt" => parts.next()?.parse().ok(),
-        _ => None,
+    let cleaned = without_comments(binding);
+    let mut parts = cleaned.split_whitespace();
+    let behavior = parts.next()?;
+    if !LAYER_FIRST_ARG.contains(&behavior) {
+        return None;
     }
+    parts.next()?.parse().ok()
 }
 
 fn reaches(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
@@ -542,17 +569,89 @@ fn reaches(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
     seen
 }
 
-fn acceptable_binding(text: &str) -> bool {
-    if text.is_empty() {
-        return false;
+/// Arguments each named behavior takes, after the behavior name.
+/// Behaviors not listed here (hand-written macros and custom behaviors)
+/// keep the permissive rule in [`acceptable_binding`].
+const BEHAVIOR_ARGS: &[(&str, usize)] = &[
+    ("&kp", 1),
+    ("&mo", 1),
+    ("&to", 1),
+    ("&tog", 1),
+    ("&sk", 1),
+    ("&sl", 1),
+    ("&kt", 1),
+    ("&msc", 1),
+    ("&mmv", 1),
+    ("&mkp", 1),
+    ("&bl", 1),
+    ("&rgb_ug", 1),
+    ("&ext_power", 1),
+    ("&stp", 1),
+    ("&lt", 2),
+    ("&mt", 2),
+    ("&trans", 0),
+    ("&none", 0),
+    ("&bootloader", 0),
+    ("&sys_reset", 0),
+    ("&caps_word", 0),
+    ("&studio_unlock", 0),
+    ("&gresc", 0),
+    ("&key_repeat", 0),
+];
+
+/// Behaviors whose first argument names a layer.
+const LAYER_FIRST_ARG: &[&str] = &["&mo", "&to", "&tog", "&lt"];
+
+fn acceptable_binding(text: &str) -> Result<(), EditError> {
+    let shape_ok = !text.is_empty()
+        && !text
+            .chars()
+            .any(|c| matches!(c, '<' | '>' | ';' | '{' | '}' | '\n' | '\r'))
+        && (text.starts_with('&')
+            || text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
+    if !shape_ok {
+        return Err(EditError::Rejected(
+            "a binding must be a behavior or a macro call, with no < > ; or newline".to_owned(),
+        ));
     }
-    if text
-        .chars()
-        .any(|c| matches!(c, '<' | '>' | ';' | '{' | '}' | '\n' | '\r'))
-    {
-        return false;
+    check_behavior_arity(text)
+}
+
+fn check_behavior_arity(text: &str) -> Result<(), EditError> {
+    let mut parts = text.split_whitespace();
+    let Some(behavior) = parts.next() else {
+        return Ok(());
+    };
+    let args: Vec<&str> = parts.collect();
+    // &bt takes a command, plus an index for BT_SEL only:
+    // `&bt BT_CLR` is one argument, `&bt BT_SEL 0` is two.
+    if behavior == "&bt" {
+        let wanted = match args.first() {
+            Some(&"BT_SEL") => 2,
+            Some(_) => 1,
+            None => {
+                return Err(EditError::Rejected(
+                    "&bt wants 1 or 2 arguments, got 0".to_owned(),
+                ));
+            }
+        };
+        if args.len() != wanted {
+            return Err(arity_error(behavior, wanted, args.len()));
+        }
+        return Ok(());
     }
-    text.starts_with('&') || text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+    let Some(&(_, wanted)) = BEHAVIOR_ARGS.iter().find(|(name, _)| *name == behavior) else {
+        return Ok(());
+    };
+    if args.len() != wanted {
+        return Err(arity_error(behavior, wanted, args.len()));
+    }
+    Ok(())
+}
+
+fn arity_error(behavior: &str, wanted: usize, found: usize) -> EditError {
+    let noun = if wanted == 1 { "argument" } else { "arguments" };
+    EditError::Rejected(format!("{behavior} wants {wanted} {noun}, got {found}"))
 }
 
 fn node_text<'a>(source: &'a str, node: Node<'_>) -> &'a str {
@@ -626,6 +725,60 @@ struct Cell<'a> {
     comma: bool,
 }
 
+/// `text` with `/* ... */` and `//` comments removed. A removed block
+/// comment becomes one space so neighbouring tokens stay apart; a removed
+/// line comment keeps its newline. Quoted text is copied verbatim.
+pub(crate) fn without_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                out.push(b'"');
+                index += 1;
+                while index < bytes.len() {
+                    let byte = bytes[index];
+                    out.push(byte);
+                    index += 1;
+                    if byte == b'\\' && index < bytes.len() {
+                        out.push(bytes[index]);
+                        index += 1;
+                    } else if byte == b'"' {
+                        break;
+                    }
+                }
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                out.push(b' ');
+                index += 2;
+                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                {
+                    index += 1;
+                }
+                index = (index + 2).min(bytes.len());
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'/') => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+                if index < bytes.len() {
+                    out.push(b'\n');
+                    index += 1;
+                }
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    match String::from_utf8(out) {
+        Ok(text) => text,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    }
+}
+
 fn group_bindings(source: &str, cells: Node<'_>) -> Result<Vec<Range<usize>>, ()> {
     let mut items = Vec::new();
     let mut cursor = cells.walk();
@@ -638,7 +791,7 @@ fn group_bindings(source: &str, cells: Node<'_>) -> Result<Vec<Range<usize>>, ()
             kind: child.kind(),
             start: child.start_byte(),
             end: child.end_byte(),
-            comma: text.contains(','),
+            comma: without_comments(text).contains(','),
         });
     }
     let mut spans = Vec::new();
@@ -653,10 +806,22 @@ fn group_bindings(source: &str, cells: Node<'_>) -> Result<Vec<Range<usize>>, ()
             let start = cell.start;
             let mut end = cell.end;
             index += 1;
-            while index < items.len()
-                && !starts_next_binding(&items[index])
-                && items[index].kind != "comment"
-            {
+            while index < items.len() {
+                if items[index].kind == "comment" {
+                    let mut ahead = index;
+                    while ahead < items.len() && items[ahead].kind == "comment" {
+                        ahead += 1;
+                    }
+                    if ahead >= items.len() || starts_next_binding(&items[ahead]) {
+                        break;
+                    }
+                    end = items[ahead - 1].end;
+                    index = ahead;
+                    continue;
+                }
+                if starts_next_binding(&items[index]) {
+                    break;
+                }
                 end = items[index].end;
                 index += 1;
             }
@@ -791,6 +956,51 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_inside_a_binding_stays_inside_its_span() {
+        let source = r"
+/ {
+    keymap {
+        default_layer {
+            bindings = <
+                &kp /* why */ A &kp B
+            >;
+        };
+    };
+};
+";
+        let mut file = KeymapFile::parse(source).unwrap();
+        assert_eq!(file.layers()[0].len(), 2);
+        assert_eq!(file.binding(0, 0), Some("&kp /* why */ A"));
+        assert_eq!(file.binding(0, 1), Some("&kp B"));
+
+        file.replace_binding(0, 0, "&kp Q").unwrap();
+        assert_eq!(file.layers()[0].len(), 2);
+        assert_eq!(file.binding(0, 0), Some("&kp Q"));
+        assert_eq!(file.binding(0, 1), Some("&kp B"));
+        assert!(!file.source().contains("/* why */"));
+
+        let mut file = KeymapFile::parse(source).unwrap();
+        file.replace_binding(0, 1, "&kp Z").unwrap();
+        assert_eq!(file.binding(0, 0), Some("&kp /* why */ A"));
+        assert_eq!(file.binding(0, 1), Some("&kp Z"));
+        assert!(file.source().contains("/* why */"));
+    }
+
+    #[test]
+    fn a_splice_that_changes_the_binding_count_is_unstable() {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        let before = file.source().to_owned();
+        // An unknown behavior keeps the permissive arity rule (#63), so this
+        // reaches the splice and the binding-count guard instead of being
+        // rejected up front as `&kp Q &kp R` now is.
+        assert_eq!(
+            file.replace_binding(0, 0, "&custom Q &kp R"),
+            Err(EditError::Unstable)
+        );
+        assert_eq!(file.source(), before);
+    }
+
+    #[test]
     fn identical_edit_keeps_bytes() {
         let mut file = KeymapFile::parse(SAMPLE).unwrap();
         let before = file.source().to_owned();
@@ -803,8 +1013,76 @@ mod tests {
         let mut file = KeymapFile::parse(SAMPLE).unwrap();
         let before = file.source().to_owned();
         assert!(file.replace_binding(0, 0, "&kp A; &kp Z").is_err());
-        assert_eq!(file.replace_binding(0, 0, ""), Err(EditError::Rejected));
+        assert_eq!(
+            file.replace_binding(0, 0, ""),
+            Err(EditError::Rejected(
+                "a binding must be a behavior or a macro call, with no < > ; or newline".to_owned()
+            ))
+        );
         assert_eq!(file.source(), before);
+    }
+
+    #[test]
+    fn rejects_a_named_behavior_with_the_wrong_number_of_arguments() {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        let before = file.source().to_owned();
+        for (binding, message) in [
+            ("&mo", "&mo wants 1 argument, got 0"),
+            ("&kp", "&kp wants 1 argument, got 0"),
+            ("&kp N1 extra", "&kp wants 1 argument, got 2"),
+            ("&lt 3", "&lt wants 2 arguments, got 1"),
+            ("&none x", "&none wants 0 arguments, got 1"),
+            ("&bt", "&bt wants 1 or 2 arguments, got 0"),
+            ("&bt BT_SEL", "&bt wants 2 arguments, got 1"),
+            ("&bt BT_CLR 0", "&bt wants 1 argument, got 2"),
+        ] {
+            assert_eq!(
+                file.replace_binding(0, 0, binding),
+                Err(EditError::Rejected(message.to_owned())),
+                "{binding}"
+            );
+            assert_eq!(file.source(), before, "{binding}");
+        }
+        assert_eq!(
+            file.replace_bindings(0, &[(0, "&kp A"), (1, "&mo")]),
+            Err(EditError::Rejected(
+                "&mo wants 1 argument, got 0".to_owned()
+            ))
+        );
+        assert_eq!(file.source(), before);
+    }
+
+    #[test]
+    fn accepts_named_arities_and_unknown_behaviors() {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        for binding in [
+            "&kp Q",
+            "&mo 2",
+            "&tog 1",
+            "&to 0",
+            "&lt 2 TAB",
+            "&mt LSHFT A",
+            "&sk LSHFT",
+            "&msc MOVE_X(-64)",
+            "&mmv MOVE_UP",
+            "&mkp LCLK",
+            "&bl BL_TOG",
+            "&rgb_ug RGB_TOG",
+            "&bt BT_SEL 0",
+            "&bt BT_CLR",
+            "&trans",
+            "&none",
+            "&bootloader",
+            "&caps_word",
+            "&macro_ver",
+            "&macro_quotes",
+            "&hm LCTRL S",
+            "MY_MACRO(A, B)",
+        ] {
+            file.replace_binding(0, 0, binding)
+                .unwrap_or_else(|error| panic!("{binding}: {error}"));
+            assert_eq!(file.binding(0, 0), Some(binding), "{binding}");
+        }
     }
 
     #[test]

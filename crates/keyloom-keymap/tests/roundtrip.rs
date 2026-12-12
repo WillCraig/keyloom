@@ -38,6 +38,51 @@ fn synthetic_define_and_comment_round_trip() {
 }
 
 #[test]
+fn comments_inside_bindings_are_one_binding_each() {
+    let text = read_keymap("synthetic/comments-inside-bindings.keymap");
+    let mut file = KeymapFile::parse(&text).unwrap();
+    assert_eq!(file.source(), text);
+    let bindings: Vec<&str> = (0..file.layers()[0].len())
+        .map(|index| file.binding(0, index).unwrap())
+        .collect();
+    assert_eq!(
+        bindings,
+        [
+            "&kp /* why */ A",
+            "&lt /*c*/ 2 /*d*/ TAB",
+            "&mo /*c*/ 2",
+            "&bt BT_SEL /*c*/ 0",
+            "&msc /*c*/ MOVE_X(-64)",
+            "&kp // line why\n                    B",
+            "&kp C",
+            "&kp D",
+            "&msc MOVE_X(/* left, right */ -64)",
+            "&kp LS(/* a,b */ Q)",
+            "&none",
+            "&kp E",
+            "&kp F",
+        ]
+    );
+    assert_eq!(file.layers()[1].len(), 2);
+    assert_eq!(file.binding(1, 0), Some("&to 0"));
+    assert_eq!(file.binding(1, 1), Some("&kp G"));
+
+    file.replace_binding(0, 0, "&kp Q").unwrap();
+    assert_eq!(file.layers()[0].len(), 13);
+    assert_eq!(file.binding(0, 0), Some("&kp Q"));
+    assert_eq!(file.binding(0, 1), Some("&lt /*c*/ 2 /*d*/ TAB"));
+    assert!(file.source().contains("/* keep me */"));
+    assert!(file.source().contains("/* lead */"));
+    assert!(file.source().contains("/* trail */"));
+    assert!(!file.source().contains("/* why */"));
+
+    file.replace_binding(0, 7, "&kp Z").unwrap();
+    assert_eq!(file.binding(0, 7), Some("&kp Z"));
+    assert_eq!(file.binding(0, 6), Some("&kp C"));
+    assert!(file.source().contains("/* keep me */"));
+}
+
+#[test]
 fn editing_the_mouse_fn_layer_changes_one_binding() {
     let text = read_keymap("adv360/mouse.keymap");
     let mut file = KeymapFile::parse(&text).unwrap();
@@ -85,6 +130,36 @@ fn cradio_macro_calls_are_bindings() {
             .iter()
             .any(|item| { item.kind() == DirectiveKind::Define && item.text().contains("HRML") })
     );
+}
+
+#[test]
+fn a_layer_with_no_bindings_does_not_match_the_layout() {
+    let file = KeymapFile::parse(&read_keymap("synthetic/missing-bindings.keymap")).unwrap();
+    assert_eq!(file.layers().len(), 3);
+    assert_eq!(file.layers()[0].len(), 2);
+    assert!(file.layers()[1].is_empty());
+    assert!(!file.layers()[1].is_reserved());
+    assert!(file.layers()[2].is_empty());
+    assert!(file.layers()[2].is_reserved());
+    assert!(!file.matches_layout_len(2));
+
+    let reserved_only = r#"
+/ {
+    keymap {
+        compatible = "zmk,keymap";
+        default_layer {
+            display-name = "Base";
+            bindings = < &kp A &kp B >;
+        };
+        spare_layer {
+            display-name = "Spare";
+            status = "reserved";
+        };
+    };
+};
+"#;
+    let file = KeymapFile::parse(reserved_only).unwrap();
+    assert!(file.matches_layout_len(2));
 }
 
 #[test]

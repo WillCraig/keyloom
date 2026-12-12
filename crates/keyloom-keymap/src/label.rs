@@ -1,8 +1,10 @@
+use crate::keymap::without_comments;
 use crate::modifiers::{Modifier, modifier_list};
 
 /// Short text for a keycap. The keymap text itself is unchanged.
 pub fn key_label(binding: &str) -> String {
-    let binding = binding.trim();
+    let cleaned = without_comments(binding);
+    let binding = cleaned.trim();
     let mut parts = binding.split_whitespace();
     let Some(head) = parts.next() else {
         return String::new();
@@ -258,5 +260,17 @@ mod tests {
         assert_eq!(key_label("&sk"), "sk");
         assert_eq!(key_label("&mt LSHFT"), "mt");
         assert_eq!(key_label("&lt"), "Lt");
+    }
+
+    #[test]
+    fn comments_inside_a_binding_do_not_change_the_label() {
+        assert_eq!(key_label("&kp /* why */ A"), "A");
+        assert_eq!(key_label("&kp /*a*/ /*b*/ A"), "A");
+        assert_eq!(key_label("&lt /*c*/ 2 TAB"), "Lt 2 Tab");
+        assert_eq!(key_label("&lt 2 /*d*/ TAB"), "Lt 2 Tab");
+        assert_eq!(key_label("&mo /*c*/ 2"), "Mo 2");
+        assert_eq!(key_label("&bt BT_SEL /*c*/ 0"), "BT 0");
+        assert_eq!(key_label("&kp // why\n A"), "A");
+        assert_eq!(key_label("&msc /*c*/ MOVE_X(-64)"), "X-64");
     }
 }
