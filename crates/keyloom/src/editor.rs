@@ -11,8 +11,9 @@ use gpui_kit::{
 use keyloom_keymap::{
     BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, LetterLayout,
     ModifierOutcome, ModifierSet, ModifierStyle, ParseError, PhysicalLayout, QuickPreview,
-    alt_gui_preview, describe_binding, function_preview, function_row_available, key_label,
-    letter_preview, modifier_list, search_actions, transparent_preview,
+    ReplacePreview, action_for_binding, alt_gui_preview, describe_binding, function_preview,
+    function_row_available, key_label, letter_preview, modifier_list, replace_preview,
+    search_actions, transparent_preview,
 };
 
 const UNIT: f32 = 50.0;
@@ -34,6 +35,11 @@ const GUIDE_STEPS: [&str; 4] = [
     "Save.",
 ];
 const DISK_UNCHANGED: &str = "The file on disk is unchanged.";
+const BUNDLED_STOCK: &str = include_str!("../../../fixtures/adv360/stock.keymap");
+const BUNDLED_STOCK_SOURCE: &str = "the bundled V3.0 stock keymap (fixtures/adv360/stock.keymap \
+     in the repo, not the firmware on the keyboard)";
+/// Binding rows shown before the rest collapse into the change count.
+const REPLACE_ROW_CAP: usize = 40;
 const BUNDLED_LAYOUT: &str = "The bundled Advantage360 layout is in use.";
 const ZOOM_MIN: f32 = 0.5;
 const ZOOM_MAX: f32 = 2.5;
@@ -55,6 +61,14 @@ struct Pick {
     detail: String,
 }
 
+/// A whole-file replacement waiting for Replace or Cancel. `source` names
+/// where the candidate came from; the open path never changes.
+#[derive(Clone)]
+struct PendingReplace {
+    preview: ReplacePreview,
+    source: String,
+}
+
 pub struct Editor {
     path: PathBuf,
     keymap: KeymapFile,
@@ -63,10 +77,12 @@ pub struct Editor {
     layer: usize,
     selected: Option<usize>,
     preview: Option<QuickPreview>,
+    replacement: Option<PendingReplace>,
     mods: ModifierSet,
     binding: Entity<InputState>,
     layer_name: Entity<InputState>,
     search: Entity<InputState>,
+    replace_path: Entity<InputState>,
     shown_query: Option<String>,
     matches: Vec<Pick>,
     status: SharedString,
@@ -77,6 +93,7 @@ pub struct Editor {
     bundled: bool,
     scale: f32,
     _search_sub: Subscription,
+    _replace_sub: Subscription,
 }
 
 impl Editor {
@@ -114,6 +131,17 @@ impl Editor {
                 InputEvent::PressEnter { .. } => this.apply_first(window, cx),
             },
         );
+        let replace_path =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Path to a .keymap file"));
+        let replace_sub = cx.subscribe_in(
+            &replace_path,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.begin_replace_from_path(window, cx);
+                }
+            },
+        );
         let show_guide = !guide_is_dismissed(&path);
         let mut editor = Self {
             path,
@@ -123,10 +151,12 @@ impl Editor {
             layer: 0,
             selected: None,
             preview: None,
+            replacement: None,
             mods: ModifierSet::default(),
             binding,
             layer_name,
             search,
+            replace_path,
             shown_query: None,
             matches: Vec::new(),
             status: "Open".into(),
@@ -136,6 +166,7 @@ impl Editor {
             bundled,
             scale: 1.0,
             _search_sub: search_sub,
+            _replace_sub: replace_sub,
         };
         editor.sync_search(cx);
         editor.focus.focus(window, cx);
@@ -159,28 +190,7 @@ impl Editor {
     }
 
     fn layout_mismatch(&self) -> String {
-        let expected = self.layout.len();
-        let mut wrong = Vec::new();
-        for layer in self.keymap.layers() {
-            if layer.is_reserved() && layer.is_empty() {
-                continue;
-            }
-            let name = layer.display_name().unwrap_or_else(|| layer.name());
-            if layer.is_empty() {
-                wrong.push(format!("{name} has no bindings"));
-            } else if layer.len() != expected {
-                wrong.push(format!(
-                    "{name} has {} {}",
-                    layer.len(),
-                    keys_word(layer.len())
-                ));
-            }
-        }
-        format!(
-            "{}. The layout has {expected} {}. The file was not written.",
-            wrong.join(", "),
-            keys_word(expected)
-        )
+        layout_mismatch_for(&self.keymap, self.layout.len())
     }
 
     fn opening_status(&self) -> String {
@@ -416,6 +426,148 @@ impl Editor {
         cx.notify();
     }
 
+    /// Read the typed path, parse it, and offer it as a replacement. The
+    /// source's own sibling layout is never adopted; the open window's
+    /// layout stays the board geometry.
+    fn begin_replace_from_path(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.replace_path.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            self.status = self.report("Type a keymap path to replace from.");
+            cx.notify();
+            return;
+        }
+        let source = PathBuf::from(&text);
+        match parse_keymap_file(&source) {
+            Ok(candidate) => {
+                let label = source.display().to_string();
+                self.offer_replace(&candidate, label, cx);
+            }
+            Err(error) => {
+                self.status = self.report(&format!(
+                    "Replace failed: {error}. The file was not written."
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    fn replace_with_stock(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        match KeymapFile::parse(BUNDLED_STOCK) {
+            Ok(candidate) => {
+                self.offer_replace(&candidate, BUNDLED_STOCK_SOURCE.to_owned(), cx);
+            }
+            Err(error) => {
+                self.status = self.report(&format!(
+                    "Replace failed: {error}. The file was not written."
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Discard the run of edits back to the bytes last loaded or saved,
+    /// through the same preview and one history step as any replacement.
+    fn reload_from_disk(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        match KeymapFile::parse(&self.disk) {
+            Ok(candidate) => {
+                let label = format!("the file on disk ({})", self.path.display());
+                self.offer_replace(&candidate, label, cx);
+            }
+            Err(error) => {
+                self.status = self.report(&format!(
+                    "Replace failed: {error}. The file was not written."
+                ));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Check a candidate against the open layout, commit any pending
+    /// binding edit, then show the diff. Nothing has changed yet at the
+    /// check, so a bad candidate leaves the window untouched. A rejected
+    /// pending edit stops the replacement the same way it stops a layer
+    /// change or a save.
+    fn offer_replace(&mut self, candidate: &KeymapFile, source: String, cx: &mut Context<Self>) {
+        if !candidate.matches_layout_len(self.layout.len()) {
+            let mismatch = layout_mismatch_for(candidate, self.layout.len());
+            self.status = self.report(&format!("Replace: {mismatch}"));
+            cx.notify();
+            return;
+        }
+        if !self.commit_field(cx) {
+            cx.notify();
+            return;
+        }
+        let preview = replace_preview(&self.keymap, candidate);
+        if preview.identical {
+            self.replacement = None;
+            self.status = self.report("Nothing to change");
+            cx.notify();
+            return;
+        }
+        self.status = self.report("Replace preview");
+        self.replacement = Some(PendingReplace { preview, source });
+        cx.notify();
+    }
+
+    fn cancel_replace(&mut self, cx: &mut Context<Self>) {
+        self.replacement = None;
+        self.status = self.report("Canceled");
+        cx.notify();
+    }
+
+    /// Swap in the candidate bytes as one history step. The open path and
+    /// the disk snapshot stay put, so Save writes the replaced bytes to
+    /// the open file and the close prompt still compares against disk.
+    fn apply_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.replacement.take() else {
+            return;
+        };
+        let before = self.keymap.source().to_owned();
+        match self.keymap.apply_replace(&pending.preview) {
+            Ok(()) => {
+                self.history.record(&before, self.keymap.source());
+                self.status = self.report("Replaced");
+                self.reset_after_replace(window, cx);
+            }
+            Err(error) => {
+                self.status = self.report(&error.to_string());
+                self.replacement = Some(pending);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Layer, selection, quick preview, and fields may all name things the
+    /// candidate does not have. Reset them against the new file.
+    fn reset_after_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clamp_layer();
+        self.selected = None;
+        self.preview = None;
+        self.mods = ModifierSet::default();
+        let name = self
+            .keymap
+            .layers()
+            .get(self.layer)
+            .and_then(|item| item.display_name())
+            .unwrap_or("")
+            .to_owned();
+        self.layer_name.update(cx, |state, cx| {
+            state.set_value(SharedString::from(name), window, cx);
+        });
+        self.binding.update(cx, |state, cx| {
+            state.set_value(SharedString::from(""), window, cx);
+        });
+    }
+
+    fn clamp_layer(&mut self) {
+        if self.keymap.layers().is_empty() {
+            self.layer = 0;
+        } else {
+            self.layer = self.layer.min(self.keymap.layers().len() - 1);
+        }
+    }
+
     fn toggle_modifier(&mut self, index: usize, cx: &mut Context<Self>) {
         self.mods.toggle(index);
         cx.notify();
@@ -631,6 +783,10 @@ impl Editor {
     ) {
         let message = match step {
             Ok(HistoryStep::Restored) => {
+                // A restored file may have a different layer count than
+                // the one the pending replacement was diffed against.
+                self.replacement = None;
+                self.clamp_layer();
                 self.refresh_binding(window, cx);
                 restored.to_owned()
             }
@@ -1044,6 +1200,134 @@ impl Editor {
             .into_any_element()
     }
 
+    fn replace_actions(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        div()
+            .id("replace-actions")
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .bg(rgb(BAR))
+            .child(
+                Input::new(&self.replace_path)
+                    .id("replace-path")
+                    .w(px(360.))
+                    .aria_label("Replace from path"),
+            )
+            .child(
+                Button::new("replace-from")
+                    .label("Replace from…")
+                    .tooltip("Preview another keymap file, then replace the open bytes")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.begin_replace_from_path(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("replace-stock")
+                    .label("Restore bundled V3.0 stock")
+                    .tooltip("Preview the bundled stock keymap file from this repo")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.replace_with_stock(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("replace-reload")
+                    .label("Reload from disk")
+                    .tooltip("Discard edits back to the bytes last loaded or saved")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.reload_from_disk(window, cx);
+                    })),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
+    fn replace_panel(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let Some(pending) = self.replacement.clone() else {
+            return div().into_any_element();
+        };
+        let preview = &pending.preview;
+        let dest = self.path.display().to_string();
+        let mut rows = vec![
+            preview_row(
+                "replace-source".to_owned(),
+                format!("From: {}", pending.source),
+            ),
+            preview_row(
+                "replace-dest".to_owned(),
+                format!("Into: {dest}. Save writes this file."),
+            ),
+        ];
+        for layer in &preview.layers {
+            rows.push(preview_row(
+                format!("replace-layer-{}", layer.index),
+                layer.label(),
+            ));
+        }
+        for change in preview.bindings.iter().take(REPLACE_ROW_CAP) {
+            rows.push(preview_row(
+                format!("replace-change-{}-{}", change.layer, change.index),
+                change.label(),
+            ));
+        }
+        let count = if preview.bindings.len() > REPLACE_ROW_CAP {
+            format!(
+                "{} binding changes, {} layer changes. Showing the first {REPLACE_ROW_CAP}.",
+                preview.bindings.len(),
+                preview.layers.len()
+            )
+        } else {
+            format!(
+                "{} binding changes, {} layer changes.",
+                preview.bindings.len(),
+                preview.layers.len()
+            )
+        };
+        rows.push(preview_row("replace-count".to_owned(), count));
+        div()
+            .id("replace-preview")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_4()
+            .py_2()
+            .bg(rgb(BAR))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        Button::new("replace-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_replace(cx))),
+                    )
+                    .child(
+                        Button::new("replace-apply")
+                            .label("Replace open keymap")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.apply_replace(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("replace-rows")
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .max_h(px(180.))
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .test_support(),
+            )
+            .test_support()
+            .into_any_element()
+    }
+
     fn layer_actions(&mut self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let layer = self.layer;
         let empty = self.keymap.layers().get(layer).is_some_and(Layer::is_empty);
@@ -1192,7 +1476,9 @@ impl Render for Editor {
         let guide = self.guide_panel(cx);
         let layer_actions = self.layer_actions(cx);
         let quick = self.quick_actions(cx);
+        let replace_actions = self.replace_actions(cx);
         let preview = self.preview_panel(cx);
+        let replacement = self.replace_panel(cx);
         let toolbar = self.toolbar(cx);
         let unit = self.scale * UNIT;
 
@@ -1206,7 +1492,9 @@ impl Render for Editor {
             .child(toolbar)
             .child(layer_actions)
             .child(quick)
+            .child(replace_actions)
             .child(preview)
+            .child(replacement)
             .child(
                 div()
                     .id("board")
@@ -1240,6 +1528,30 @@ fn guide_flag_path(keymap: &Path) -> Option<PathBuf> {
 
 fn guide_is_dismissed(keymap: &Path) -> bool {
     guide_flag_path(keymap).is_some_and(|path| path.is_file())
+}
+
+fn layout_mismatch_for(keymap: &KeymapFile, expected: usize) -> String {
+    let mut wrong = Vec::new();
+    for layer in keymap.layers() {
+        if layer.is_reserved() && layer.is_empty() {
+            continue;
+        }
+        let name = layer.display_name().unwrap_or_else(|| layer.name());
+        if layer.is_empty() {
+            wrong.push(format!("{name} has no bindings"));
+        } else if layer.len() != expected {
+            wrong.push(format!(
+                "{name} has {} {}",
+                layer.len(),
+                keys_word(layer.len())
+            ));
+        }
+    }
+    format!(
+        "{}. The layout has {expected} {}. The file was not written.",
+        wrong.join(", "),
+        keys_word(expected)
+    )
 }
 
 fn keys_word(count: usize) -> &'static str {
@@ -1307,9 +1619,15 @@ fn load_layout(keymap_path: &Path) -> Result<(PhysicalLayout, bool), String> {
         .map_err(|error| error.to_string())
 }
 
-fn prepare_open(path: &Path) -> Result<(), String> {
+/// Read and parse a keymap file. This does not load the layout beside
+/// `path`; a replacement candidate must not change the board geometry.
+fn parse_keymap_file(path: &Path) -> Result<KeymapFile, String> {
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    KeymapFile::parse(&text).map_err(|error| error.to_string())?;
+    KeymapFile::parse(&text).map_err(|error| error.to_string())
+}
+
+fn prepare_open(path: &Path) -> Result<(), String> {
+    parse_keymap_file(path)?;
     load_layout(path)?;
     Ok(())
 }
@@ -1526,6 +1844,23 @@ mod tests {
         )
         .expect("layout");
         (dir, path, original)
+    }
+
+    fn type_replace_path(window: &mut gpui_kit::Window, text: &str, cx: &mut gpui_kit::App) {
+        // Clicking a non-empty input does not leave the caret where the
+        // backspaces expect. Once typed, the field keeps focus (the
+        // welcome test relies on the same), so later calls just clear it.
+        let length = window
+            .find("replace-path")
+            .value()
+            .map_or(0, |value| value.chars().count());
+        if length == 0 {
+            window.click("replace-path", cx);
+        }
+        for _ in 0..length {
+            window.press("backspace", cx);
+        }
+        window.input(text, cx);
     }
 
     fn replace_binding(window: &mut gpui_kit::Window, text: &str, cx: &mut gpui_kit::App) {
@@ -1827,6 +2162,15 @@ mod tests {
         assert_eq!(window.find("zoom-out").label(), Some("Zoom out"));
         assert_eq!(window.find("close").label(), Some("Close"));
         assert!(window.find("layer-0").visible());
+        assert_eq!(window.find("replace-from").label(), Some("Replace from…"));
+        assert_eq!(
+            window.find("replace-stock").label(),
+            Some("Restore bundled V3.0 stock")
+        );
+        assert_eq!(
+            window.find("replace-reload").label(),
+            Some("Reload from disk")
+        );
         assert!(window.find("find-key").visible());
         assert!(window.find("hint").visible());
         assert!(window.find("binding").visible());
@@ -2412,6 +2756,284 @@ mod tests {
             assert_eq!(editor.read(cx).keymap.source(), original);
         })
         .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn replace_from_file_previews_cancels_applies_and_undoes_in_one_step(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("replace-file");
+        let candidate_text = include_str!("../../../fixtures/adv360/mouse.keymap");
+        let source_path = dir.join("mouse.keymap");
+        std::fs::write(&source_path, candidate_text).expect("candidate");
+        let expected = keyloom_keymap::replace_preview(
+            &keyloom_keymap::KeymapFile::parse(&original).expect("open keymap"),
+            &keyloom_keymap::KeymapFile::parse(candidate_text).expect("candidate"),
+        );
+        let first = expected.bindings.first().expect("a binding change").clone();
+        let count_label = format!(
+            "{} binding changes, {} layer changes.",
+            expected.bindings.len(),
+            expected.layers.len()
+        );
+
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("key-0", cx);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            type_replace_path(window, &source_path.to_string_lossy(), cx);
+            window.click("replace-from", cx);
+
+            assert_eq!(
+                editor.read(cx).keymap.source(),
+                original,
+                "preview mutates nothing"
+            );
+            assert_eq!(editor.read(cx).history.undo_available(), 0);
+            assert_eq!(window.find("status").label(), Some("Replace preview"));
+            let source_label = row_label(window, "replace-source");
+            assert!(
+                source_label.contains(&source_path.display().to_string()),
+                "{source_label}"
+            );
+            let dest_label = row_label(window, "replace-dest");
+            assert!(
+                dest_label.contains(&path.display().to_string()),
+                "{dest_label}"
+            );
+            assert_eq!(row_label(window, "replace-count"), count_label);
+            assert_eq!(
+                row_label(
+                    window,
+                    &format!("replace-change-{}-{}", first.layer, first.index)
+                ),
+                first.label()
+            );
+
+            window.click("replace-cancel", cx);
+            assert!(editor.read(cx).replacement.is_none());
+            assert_eq!(editor.read(cx).keymap.source(), original);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(editor.read(cx).layer, 0);
+            assert_eq!(editor.read(cx).history.undo_available(), 0);
+            assert_eq!(editor.read(cx).history.redo_available(), 0);
+            assert!(!editor.read(cx).differs_from_disk(cx));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+            assert_eq!(
+                std::fs::read_to_string(&source_path).expect("candidate"),
+                candidate_text
+            );
+
+            window.click("replace-from", cx);
+            window.click("replace-apply", cx);
+            assert_eq!(editor.read(cx).keymap.source(), candidate_text);
+            assert_eq!(editor.read(cx).history.undo_available(), 1);
+            assert_eq!(editor.read(cx).selected, None);
+            assert_eq!(editor.read(cx).layer, 0);
+            assert!(editor.read(cx).preview.is_none());
+            assert_eq!(editor.read(cx).field_text(cx), "");
+            assert_eq!(window.find("layer-name").value(), Some("Base"));
+            let replaced = with_disk("Replaced");
+            assert_eq!(window.find("status").label(), Some(replaced.as_str()));
+            assert!(editor.read(cx).replacement.is_none());
+            assert_eq!(
+                std::fs::read_to_string(&path).expect("keymap"),
+                original,
+                "apply does not write the open file"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&source_path).expect("candidate"),
+                candidate_text,
+                "apply does not write the source file"
+            );
+
+            window.click("undo", cx);
+            assert_eq!(editor.read(cx).keymap.source(), original);
+            window.click("redo", cx);
+            assert_eq!(editor.read(cx).keymap.source(), candidate_text);
+
+            window.click("save", cx);
+            assert_eq!(window.find("status").label(), Some("Saved"));
+        })
+        .expect("window");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("saved"),
+            candidate_text
+        );
+        assert_eq!(
+            std::fs::read_to_string(&source_path).expect("candidate"),
+            candidate_text
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn replace_stock_and_invalid_candidates_leave_the_window_alone(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("replace-invalid");
+        let same_path = dir.join("same.keymap");
+        std::fs::write(&same_path, &original).expect("identical candidate");
+        let bad_path = dir.join("bad.keymap");
+        std::fs::write(&bad_path, "this is not a keymap\n").expect("bad candidate");
+        let short_path = dir.join("short.keymap");
+        std::fs::write(
+            &short_path,
+            "/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            display-name = \"Base\";\n            bindings = < &kp A &kp B >;\n        };\n    };\n};\n",
+        )
+        .expect("short candidate");
+
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            type_replace_path(window, &same_path.to_string_lossy(), cx);
+            window.click("replace-from", cx);
+            assert_eq!(window.find("status").label(), Some("Nothing to change"));
+            assert!(editor.read(cx).replacement.is_none());
+            assert!(window.try_find("replace-preview").is_none());
+
+            type_replace_path(window, &dir.join("missing.keymap").to_string_lossy(), cx);
+            window.click("replace-from", cx);
+            let missing = window.find("status").label().unwrap_or_default().to_owned();
+            assert!(missing.starts_with("Replace failed:"), "{missing}");
+            assert!(missing.ends_with("The file was not written."), "{missing}");
+
+            type_replace_path(window, &bad_path.to_string_lossy(), cx);
+            window.click("replace-from", cx);
+            let bad = window.find("status").label().unwrap_or_default().to_owned();
+            assert!(bad.starts_with("Replace failed:"), "{bad}");
+            assert!(bad.ends_with("The file was not written."), "{bad}");
+
+            let short_text = short_path.to_string_lossy().into_owned();
+            type_replace_path(window, &short_text, cx);
+            assert_eq!(
+                window.find("replace-path").value(),
+                Some(short_text.as_str())
+            );
+            assert!(short_path.is_file());
+            window.click("replace-from", cx);
+            assert_eq!(
+                window.find("status").label(),
+                Some(
+                    "Replace: Base has 2 keys. The layout has 76 keys. \
+                     The file was not written."
+                )
+            );
+            assert!(editor.read(cx).replacement.is_none());
+            assert!(window.try_find("replace-preview").is_none());
+            assert_eq!(editor.read(cx).keymap.source(), original);
+            assert_eq!(editor.read(cx).history.undo_available(), 0);
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+
+            window.click("key-0", cx);
+            replace_binding(window, "&kp Q", cx);
+            window.click("key-1", cx);
+            assert_eq!(editor.read(cx).history.undo_available(), 1);
+            window.click("replace-stock", cx);
+            let stock_source = row_label(window, "replace-source");
+            assert!(
+                stock_source.contains("bundled V3.0 stock keymap"),
+                "{stock_source}"
+            );
+            assert!(
+                stock_source.contains("stock.keymap in the repo"),
+                "{stock_source}"
+            );
+            assert!(
+                stock_source.contains("not the firmware on the keyboard"),
+                "{stock_source}"
+            );
+            assert_eq!(
+                row_label(window, "replace-change-0-0"),
+                "Base key 0: &kp Q -> &kp EQUAL"
+            );
+            window.click("replace-apply", cx);
+            assert_eq!(editor.read(cx).keymap.source(), original);
+            assert_eq!(editor.read(cx).history.undo_available(), 2);
+            window.click("undo", cx);
+            assert_eq!(editor.read(cx).keymap.binding(0, 0), Some("&kp Q"));
+            window.click("undo", cx);
+            assert_eq!(editor.read(cx).keymap.source(), original);
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+        })
+        .expect("window");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn replace_commits_a_dirty_field_and_clamps_to_fewer_layers(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (dir, path, original) = temp_adv360("replace-dirty");
+        let bindings = (0..76).map(|_| "&kp A").collect::<Vec<_>>().join(" ");
+        let candidate_text = format!(
+            "/ {{\n    keymap {{\n        compatible = \"zmk,keymap\";\n        only_layer {{\n            display-name = \"Only\";\n            bindings = < {bindings} >;\n        }};\n    }};\n}};\n"
+        );
+        let candidate_path = dir.join("only.keymap");
+        std::fs::write(&candidate_path, &candidate_text).expect("candidate");
+
+        let (handle, editor) = open_editor(cx, &path);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("layer-2", cx);
+            window.click("key-0", cx);
+            replace_binding(window, "&kp Q", cx);
+            assert_eq!(window.find("binding").value(), Some("&kp Q"));
+            assert_ne!(editor.read(cx).keymap.binding(2, 0), Some("&kp Q"));
+
+            type_replace_path(window, &candidate_path.to_string_lossy(), cx);
+            window.click("replace-from", cx);
+            assert_eq!(
+                editor.read(cx).keymap.binding(2, 0),
+                Some("&kp Q"),
+                "replace commits the pending field first"
+            );
+            assert_eq!(editor.read(cx).history.undo_available(), 1);
+            assert_eq!(editor.read(cx).layer, 2);
+            assert_eq!(editor.read(cx).selected, Some(0));
+            assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
+
+            window.click("replace-cancel", cx);
+            assert!(editor.read(cx).replacement.is_none());
+            assert_eq!(editor.read(cx).keymap.binding(2, 0), Some("&kp Q"));
+            assert_eq!(editor.read(cx).history.undo_available(), 1);
+
+            window.click("replace-from", cx);
+            window.click("replace-apply", cx);
+            assert_eq!(editor.read(cx).keymap.source(), candidate_text);
+            assert_eq!(editor.read(cx).keymap.layers().len(), 1);
+            assert_eq!(editor.read(cx).layer, 0, "layer clamps into the new file");
+            assert_eq!(editor.read(cx).selected, None);
+            assert_eq!(editor.read(cx).field_text(cx), "");
+            assert_eq!(window.find("layer-name").value(), Some("Only"));
+            assert_eq!(editor.read(cx).history.undo_available(), 2);
+
+            window.click("undo", cx);
+            assert_eq!(editor.read(cx).keymap.layers().len(), 8);
+            assert_eq!(editor.read(cx).keymap.binding(2, 0), Some("&kp Q"));
+            window.click("undo", cx);
+            assert_eq!(editor.read(cx).keymap.source(), original);
+            window.click("redo", cx);
+            window.click("redo", cx);
+            assert_eq!(editor.read(cx).keymap.source(), candidate_text);
+
+            window.click("close", cx);
+        })
+        .expect("window");
+
+        assert_eq!(
+            cx.pending_prompt(),
+            Some((
+                "Discard unsaved keymap bytes?".to_owned(),
+                "The file on disk is unchanged.".to_owned()
+            ))
+        );
+        cx.simulate_prompt_answer("Discard");
+        cx.run_until_parked();
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("discard leaves disk"),
+            original
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

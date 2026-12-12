@@ -14,7 +14,7 @@ The byte-preserving Rust core in `crates/keyloom-keymap` is the single source of
 
 This file has two parts. Direction, Architecture, and Milestones & Status are the plan and the current status. The detailed file-mode product roadmap further below is the spec for the editor and the CLI: the splice rule, the search catalog, the file commands, and the slice specs. Read Milestones & Status for what is done now. A statement in the file-mode sections about what this tree does or does not contain describes an earlier baseline; where the two differ, Milestones & Status and the code on `main` win.
 
-File-mode Next slices 1 to 8 have shipped in the GPUI editor, in slice order as #21, #22, #24, #25, #20, #23, #26, and #27. Slice 9, replacing the open file with a keymap the person chooses (#44), has not shipped. Headless editor, CLI, and skill tests (#19) and the Advantage360 Pro firmware safety gates (#32, `docs/firmware-safety.md`) also landed after the file-mode text was written. Later topics that appear in both parts, such as ZMK Studio, `macros.dtsi`, behaviors, and firmware, are kept in both places on purpose: the checklists give the status and the file-mode text keeps the fuller spec.
+File-mode Next slices 1 to 9 have shipped in the GPUI editor, in slice order as #21, #22, #24, #25, #20, #23, #26, #27, and #44 (slice 9, replacing the open file with a keymap the person chooses). Headless editor, CLI, and skill tests (#19) and the Advantage360 Pro firmware safety gates (#32, `docs/firmware-safety.md`) also landed after the file-mode text was written. Later topics that appear in both parts, such as ZMK Studio, `macros.dtsi`, behaviors, and firmware, are kept in both places on purpose: the checklists give the status and the file-mode text keeps the fuller spec.
 
 ## Architecture
 
@@ -33,7 +33,7 @@ File-mode Next slices 1 to 8 have shipped in the GPUI editor, in slice order as 
 - [x] `--version` (#43): reports the package version and the short git SHA.
 - [ ] The git-derived versioning rule (#47).
 - [ ] Early command-line release for Mac, Linux, and Windows with checksums, plus an AUR package for Arch and Omarchy (#50).
-- [ ] Slice 9: replace the open file with another keymap (#44).
+- [x] Slice 9: replace the open file with another keymap (#44).
 - [ ] `macros.dtsi` editor without a 12-macro cap, and structured editors for home-row mods, tap dance, and mod-morph, while preserving raw round-tripping.
 - [ ] Live ZMK Studio on the desktop (see "Live Studio, then MCP" below).
 - [ ] Optional, later: Rune spike (#28).
