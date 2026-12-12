@@ -133,6 +133,36 @@ fn cradio_macro_calls_are_bindings() {
 }
 
 #[test]
+fn a_layer_with_no_bindings_does_not_match_the_layout() {
+    let file = KeymapFile::parse(&read_keymap("synthetic/missing-bindings.keymap")).unwrap();
+    assert_eq!(file.layers().len(), 3);
+    assert_eq!(file.layers()[0].len(), 2);
+    assert!(file.layers()[1].is_empty());
+    assert!(!file.layers()[1].is_reserved());
+    assert!(file.layers()[2].is_empty());
+    assert!(file.layers()[2].is_reserved());
+    assert!(!file.matches_layout_len(2));
+
+    let reserved_only = r#"
+/ {
+    keymap {
+        compatible = "zmk,keymap";
+        default_layer {
+            display-name = "Base";
+            bindings = < &kp A &kp B >;
+        };
+        spare_layer {
+            display-name = "Spare";
+            status = "reserved";
+        };
+    };
+};
+"#;
+    let file = KeymapFile::parse(reserved_only).unwrap();
+    assert!(file.matches_layout_len(2));
+}
+
+#[test]
 fn adv360_layout_matches_every_active_layer() {
     let json = fs::read_to_string(fixture("adv360/info.json")).unwrap();
     let layout = PhysicalLayout::parse(&json).unwrap();

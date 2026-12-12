@@ -18,6 +18,6 @@ cargo metadata --format-version 1 --locked \
 | `fixtures/adv360/stock.keymap` | Kinesis `Adv360-Pro-ZMK` V3.0 `config/adv360.keymap` | MIT |
 | `fixtures/adv360/mouse.keymap` | Will Craig's `Adv360-Pro-ZMK` branch `cursor/mouse-emulation-1-42b0` | MIT |
 | `fixtures/corpus/*.keymap` | ZMK app example keymaps (headers name The ZMK Contributors) | MIT |
-| `fixtures/synthetic/defines.keymap` | Written for these tests | MIT |
+| `fixtures/synthetic/*.keymap` | Written for these tests | MIT |
 
 The corpus is input for the byte-stable round trip. keyloom does not ship those keymaps as product data.
