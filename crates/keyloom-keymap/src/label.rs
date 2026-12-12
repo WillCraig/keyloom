@@ -1,4 +1,5 @@
 use crate::keymap::without_comments;
+use crate::modifiers::{Modifier, modifier_list};
 
 /// Short text for a keycap. The keymap text itself is unchanged.
 pub fn key_label(binding: &str) -> String {
@@ -23,9 +24,22 @@ pub fn key_label(binding: &str) -> String {
                 "stp".to_owned()
             }
         }
-        "&kp" => rest
-            .first()
-            .map_or_else(|| "Key".to_owned(), |code| keycode_label(code)),
+        "&kp" => match rest.first() {
+            Some(code) => wrapped_label(code).unwrap_or_else(|| keycode_label(code)),
+            None => "Key".to_owned(),
+        },
+        "&sk" => match rest.as_slice() {
+            [code] if modifier_for_keycode(code).is_some() => {
+                format!("Sk {}", keycode_label(code))
+            }
+            _ => "sk".to_owned(),
+        },
+        "&mt" => match rest.as_slice() {
+            [code, key] if modifier_for_keycode(code).is_some() && plain_token(key) => {
+                format!("Mt {} {}", keycode_label(code), keycode_label(key))
+            }
+            _ => "mt".to_owned(),
+        },
         "&mo" => format!("Mo {}", rest.first().copied().unwrap_or("")),
         "&tog" => format!("Tog {}", rest.first().copied().unwrap_or("")),
         "&to" => format!("To {}", rest.first().copied().unwrap_or("")),
@@ -40,6 +54,67 @@ pub fn key_label(binding: &str) -> String {
         other if other.starts_with('&') => other.trim_start_matches('&').to_owned(),
         other => other.to_owned(),
     }
+}
+
+/// The modifier row's modifier with this keycode, such as `LSHFT`.
+pub(crate) fn modifier_for_keycode(code: &str) -> Option<Modifier> {
+    modifier_list()
+        .iter()
+        .copied()
+        .find(|modifier| modifier.keycode == code)
+}
+
+/// The modifier row's modifier with this `keys.h` wrapper, such as `LS`.
+pub(crate) fn modifier_for_wrap(wrap: &str) -> Option<Modifier> {
+    modifier_list()
+        .iter()
+        .copied()
+        .find(|modifier| modifier.wrap == wrap)
+}
+
+pub(crate) fn plain_token(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Unwrap known modifier wrappers such as `LS(LC(Q))`, outermost first.
+/// Returns the modifiers and the plain keycode inside them.
+pub(crate) fn unwrap_modifiers(code: &str) -> Option<(Vec<Modifier>, String)> {
+    if plain_token(code) {
+        return None;
+    }
+    let mut modifiers = Vec::new();
+    let base = unwrap_into(code, &mut modifiers)?;
+    if modifiers.is_empty() {
+        return None;
+    }
+    Some((modifiers, base))
+}
+
+fn unwrap_into(text: &str, modifiers: &mut Vec<Modifier>) -> Option<String> {
+    if plain_token(text) {
+        return Some(text.to_owned());
+    }
+    let (name, _) = text.split_once('(')?;
+    if !text.ends_with(')') {
+        return None;
+    }
+    modifiers.push(modifier_for_wrap(name)?);
+    let inner = &text[name.len() + 1..text.len() - 1];
+    unwrap_into(inner, modifiers)
+}
+
+fn wrapped_label(code: &str) -> Option<String> {
+    let (modifiers, base) = unwrap_modifiers(code)?;
+    let mut label = String::new();
+    for modifier in &modifiers {
+        if !label.is_empty() {
+            label.push('+');
+        }
+        label.push_str(&keycode_label(modifier.keycode));
+    }
+    label.push(' ');
+    label.push_str(&keycode_label(&base));
+    Some(label)
 }
 
 fn bt_label(rest: &[&str]) -> String {
@@ -80,7 +155,7 @@ fn mouse_label(rest: &[&str]) -> String {
     }
 }
 
-fn keycode_label(code: &str) -> String {
+pub(crate) fn keycode_label(code: &str) -> String {
     if let Some(label) = named_keycode(code) {
         return label.to_owned();
     }
@@ -168,6 +243,23 @@ mod tests {
         assert_eq!(key_label("&sys_reset"), "Reset");
         assert_eq!(key_label("&bootloader"), "Reset");
         assert_eq!(key_label("&msc MOVE_X(32)"), "X32");
+    }
+
+    #[test]
+    fn labels_parameterised_modifier_bindings() {
+        assert_eq!(key_label("&sk LSHFT"), "Sk Shift");
+        assert_eq!(key_label("&sk RCTRL"), "Sk Ctrl");
+        assert_eq!(key_label("&sk LGUI"), "Sk Gui");
+        assert_eq!(key_label("&mt LSHFT Q"), "Mt Shift Q");
+        assert_eq!(key_label("&mt LGUI ENTER"), "Mt Gui Enter");
+        assert_eq!(key_label("&mt LSHFT FOO"), "Mt Shift FOO");
+        assert_eq!(key_label("&kp LS(Q)"), "Shift Q");
+        assert_eq!(key_label("&kp LS(LC(Q))"), "Shift+Ctrl Q");
+        assert_eq!(key_label("&lt 2 TAB"), "Lt 2 Tab");
+        // Malformed forms fall back to the bare head without panicking.
+        assert_eq!(key_label("&sk"), "sk");
+        assert_eq!(key_label("&mt LSHFT"), "mt");
+        assert_eq!(key_label("&lt"), "Lt");
     }
 
     #[test]

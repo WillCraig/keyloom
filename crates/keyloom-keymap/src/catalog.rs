@@ -6,6 +6,7 @@
 use std::sync::OnceLock;
 
 use crate::keymap::without_comments;
+use crate::label::{key_label, keycode_label, modifier_for_keycode, plain_token, unwrap_modifiers};
 
 pub struct KeyAction {
     pub binding: String,
@@ -41,6 +42,125 @@ pub fn action_for_binding(binding: &str) -> Option<&'static KeyAction> {
     let cleaned = without_comments(binding);
     let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     actions().iter().find(|action| action.binding == normalized)
+}
+
+/// A plain-language name for a binding already in a file, owned so that
+/// parameterised forms can name their arguments.
+///
+/// Exact catalog rows describe themselves as in [`action_for_binding`].
+/// Otherwise the known parameterised heads are synthesized from their
+/// arguments: `&sk <mod>`, `&mt <mod> <key>`, `&lt <layer> <key>`, and
+/// `&kp` with modifier wrappers such as `&kp LS(Q)`. These forms stay out
+/// of the insertable catalog in [`search_actions`]; describing a binding
+/// that is present is a different job from offering it for insertion.
+/// `&hm` is deliberately not synthesized: without parsing the file's
+/// `behaviors` block there is no way to know it is a hold-tap in that
+/// file, so it stays undescribed for now.
+pub fn describe_binding(binding: &str) -> Option<KeyAction> {
+    let binding = binding.trim();
+    if let Some(action) = action_for_binding(binding) {
+        return Some(KeyAction {
+            binding: action.binding.clone(),
+            title: action.title.clone(),
+            detail: action.detail.clone(),
+            legend: action.legend.clone(),
+            group: action.group,
+            featured: action.featured,
+        });
+    }
+    synthesized_action(binding)
+}
+
+fn synthesized_action(binding: &str) -> Option<KeyAction> {
+    let mut parts = binding.split_whitespace();
+    let head = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    let (title, detail, group) = match head {
+        "&sk" => {
+            let [code] = rest.as_slice() else {
+                return None;
+            };
+            let modifier = modifier_for_keycode(code)?;
+            (
+                format!("Sticky {}", modifier.label.to_ascii_lowercase()),
+                format!(
+                    "Press once for {} instead of holding it; it applies to the next key.",
+                    modifier.label
+                ),
+                "Modifiers",
+            )
+        }
+        "&mt" => {
+            let [code, key] = rest.as_slice() else {
+                return None;
+            };
+            let modifier = modifier_for_keycode(code)?;
+            if !plain_token(key) {
+                return None;
+            }
+            let tap = human_key_name(key);
+            (
+                format!("Hold {}, tap {}", modifier.label.to_ascii_lowercase(), tap),
+                format!("Hold for {}; tap for {}.", modifier.label, tap),
+                "Modifiers",
+            )
+        }
+        "&lt" => {
+            let [layer, key] = rest.as_slice() else {
+                return None;
+            };
+            let layer: usize = layer.parse().ok()?;
+            if !plain_token(key) {
+                return None;
+            }
+            let tap = human_key_name(key);
+            (
+                format!("Hold layer {layer}, tap {tap}"),
+                format!("Hold for layer {layer}; tap for {tap}."),
+                "Layers",
+            )
+        }
+        "&kp" => {
+            let [code] = rest.as_slice() else {
+                return None;
+            };
+            let (modifiers, base) = unwrap_modifiers(code)?;
+            let base_name = human_key_name(&base);
+            let mut held_titles = modifiers
+                .iter()
+                .map(|modifier| modifier.label.to_ascii_lowercase())
+                .collect::<Vec<_>>()
+                .join("+");
+            if let Some(first) = held_titles.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            let held_labels = modifiers
+                .iter()
+                .map(|modifier| modifier.label)
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                format!("{held_titles}+{base_name}"),
+                format!("Sends {base_name} with {held_labels} held."),
+                "Modifiers",
+            )
+        }
+        _ => return None,
+    };
+    Some(KeyAction {
+        binding: binding.to_owned(),
+        title,
+        detail,
+        legend: key_label(binding),
+        group,
+        featured: false,
+    })
+}
+
+/// The catalog title for `&kp <code>` when there is one, else its keycap text.
+fn human_key_name(code: &str) -> String {
+    let binding = format!("&kp {code}");
+    action_for_binding(&binding).map_or_else(|| keycode_label(code), |action| action.title.clone())
 }
 
 fn actions() -> &'static [KeyAction] {
@@ -736,7 +856,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, bool)] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::{action_for_binding, actions, search_actions};
+    use super::{action_for_binding, actions, describe_binding, search_actions};
     use crate::{KeymapFile, key_label};
 
     #[test]
@@ -886,5 +1006,103 @@ mod tests {
             action_for_binding("&sys_reset").unwrap().title,
             action_for_binding("&bootloader").unwrap().title
         );
+    }
+
+    #[test]
+    fn synthesized_descriptions_name_the_bindings_the_modifier_row_writes() {
+        // `&sk` for every modifier in `modifier_list()`: described when
+        // present, but still not offered by search.
+        let sticky = [
+            ("&sk LSHFT", "Sticky left shift", "Sk Shift"),
+            ("&sk LCTRL", "Sticky left control", "Sk Ctrl"),
+            ("&sk LALT", "Sticky left alt", "Sk Alt"),
+            ("&sk LGUI", "Sticky left gui", "Sk Gui"),
+            ("&sk RSHFT", "Sticky right shift", "Sk Shift"),
+            ("&sk RCTRL", "Sticky right control", "Sk Ctrl"),
+            ("&sk RALT", "Sticky right alt", "Sk Alt"),
+            ("&sk RGUI", "Sticky right gui", "Sk Gui"),
+        ];
+        for (binding, title, legend) in sticky {
+            let action = describe_binding(binding).unwrap_or_else(|| panic!("missing {binding}"));
+            assert_eq!(action.title, title, "{binding}");
+            assert_eq!(action.legend, legend, "{binding}");
+            assert_eq!(key_label(binding), legend, "{binding}");
+            assert!(action_for_binding(binding).is_none(), "{binding}");
+        }
+        assert_eq!(
+            describe_binding("&sk LSHFT").unwrap().detail,
+            "Press once for Left Shift instead of holding it; it applies to the next key."
+        );
+
+        // `&mt` names the held modifier and the tapped key, including
+        // tap keys that are not in the catalog.
+        let hold_tap = [
+            ("&mt LSHFT Q", "Hold left shift, tap Q", "Mt Shift Q"),
+            ("&mt LSHFT N1", "Hold left shift, tap 1", "Mt Shift 1"),
+            ("&mt LSHFT F1", "Hold left shift, tap F1", "Mt Shift F1"),
+            (
+                "&mt LSHFT ENTER",
+                "Hold left shift, tap Enter",
+                "Mt Shift Enter",
+            ),
+            ("&mt LSHFT FOO", "Hold left shift, tap FOO", "Mt Shift FOO"),
+        ];
+        for (binding, title, legend) in hold_tap {
+            let action = describe_binding(binding).unwrap_or_else(|| panic!("missing {binding}"));
+            assert_eq!(action.title, title, "{binding}");
+            assert_eq!(action.legend, legend, "{binding}");
+            assert_eq!(key_label(binding), legend, "{binding}");
+            assert!(action_for_binding(binding).is_none(), "{binding}");
+        }
+        assert_eq!(
+            describe_binding("&mt LSHFT Q").unwrap().detail,
+            "Hold for Left Shift; tap for Q."
+        );
+
+        // `&lt` describes as layer hold / tap key, for any layer number.
+        let lt = describe_binding("&lt 2 TAB").expect("lt describes");
+        assert_eq!(lt.title, "Hold layer 2, tap Tab");
+        assert_eq!(lt.detail, "Hold for layer 2; tap for Tab.");
+        assert_eq!(lt.legend, "Lt 2 Tab");
+        assert!(action_for_binding("&lt 2 TAB").is_none());
+        assert_eq!(
+            describe_binding("&lt 9 TAB").unwrap().title,
+            "Hold layer 9, tap Tab"
+        );
+
+        // The tap style's wrapped `&kp` forms describe the same way.
+        let tap = describe_binding("&kp LS(Q)").expect("wrapped tap describes");
+        assert_eq!(tap.title, "Left shift+Q");
+        assert_eq!(tap.detail, "Sends Q with Left Shift held.");
+        assert_eq!(tap.legend, "Shift Q");
+        assert!(action_for_binding("&kp LS(Q)").is_none());
+        let nested = describe_binding("&kp LS(LC(Q))").expect("nested tap describes");
+        assert_eq!(nested.title, "Left shift+left control+Q");
+        assert_eq!(nested.detail, "Sends Q with Left Shift, Left Control held.");
+        assert_eq!(nested.legend, "Shift+Ctrl Q");
+
+        // Exact catalog rows still describe themselves through the new path.
+        assert_eq!(describe_binding("&kp Q").unwrap().title, "Q");
+    }
+
+    #[test]
+    fn synthesized_descriptions_fall_back_on_malformed_bindings() {
+        let malformed = [
+            "&sk",
+            "&sk FOO",
+            "&mt",
+            "&mt LSHFT",
+            "&mt FOO Q",
+            "&lt",
+            "&lt 2",
+            "&lt X TAB",
+            "&kp LS()",
+            "&kp XX(Q)",
+        ];
+        for binding in malformed {
+            assert!(describe_binding(binding).is_none(), "{binding}");
+        }
+        // Describing parameterised forms does not make them insertable.
+        assert!(search_actions("sticky").is_empty());
     }
 }

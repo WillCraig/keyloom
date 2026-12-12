@@ -11,7 +11,7 @@ use gpui_kit::{
 use keyloom_keymap::{
     BlankBinding, EditError, EditHistory, HistoryStep, KeymapFile, Layer, LetterLayout,
     ModifierOutcome, ModifierSet, ModifierStyle, ParseError, PhysicalLayout, QuickPreview,
-    action_for_binding, alt_gui_preview, function_preview, function_row_available, key_label,
+    alt_gui_preview, describe_binding, function_preview, function_row_available, key_label,
     letter_preview, modifier_list, search_actions, transparent_preview,
 };
 
@@ -824,7 +824,7 @@ impl Editor {
     }
 
     fn binding_note(&self, cx: &App) -> Vec<gpui_kit::AnyElement> {
-        let Some(action) = action_for_binding(&self.field_text(cx)) else {
+        let Some(action) = describe_binding(&self.field_text(cx)) else {
             return Vec::new();
         };
         let title = action.title.clone();
@@ -1889,6 +1889,7 @@ mod tests {
             assert_eq!(editor.read(cx).keymap.binding(0, 15), Some("&kp Q"));
             window.click("style-tap", cx);
             assert_eq!(window.find("binding").value(), Some("&kp LS(Q)"));
+            assert_eq!(window.find("binding-name").label(), Some("Left shift+Q"));
             let edited = with_disk("Edited");
             assert_eq!(window.find("status").label(), Some(edited.as_str()));
             window.click("save", cx);
@@ -1916,9 +1917,17 @@ mod tests {
             window.click("mod-lctrl", cx);
             window.click("style-sticky", cx);
             assert_eq!(window.find("binding").value(), Some("&sk LSHFT"));
+            assert_eq!(
+                window.find("binding-name").label(),
+                Some("Sticky left shift")
+            );
             window.click("undo", cx);
             window.click("style-hold", cx);
             assert_eq!(window.find("binding").value(), Some("&mt LSHFT Q"));
+            assert_eq!(
+                window.find("binding-name").label(),
+                Some("Hold left shift, tap Q")
+            );
             window.click("undo", cx);
 
             window.click("style-tap", cx);
