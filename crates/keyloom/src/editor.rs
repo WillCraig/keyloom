@@ -221,7 +221,9 @@ impl Editor {
                 }
                 true
             }
-            Err(error @ (EditError::Rejected | EditError::Unstable | EditError::Unavailable)) => {
+            Err(
+                error @ (EditError::Rejected(_) | EditError::Unstable | EditError::Unavailable),
+            ) => {
                 self.status = self.report(&format!(
                     "{}: {error}. The file was not written.",
                     self.key_place(index)
@@ -2043,7 +2045,7 @@ mod tests {
             assert_eq!(
                 window.find("status").label(),
                 Some(
-                    "Base key 0: the edit did not parse back as the same binding. The file was not written."
+                    "Base key 0: &kp wants 1 argument, got 3. The file was not written."
                 )
             );
             assert_eq!(editor.read(cx).selected, Some(0));

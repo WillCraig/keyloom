@@ -182,9 +182,7 @@ impl KeymapFile {
             .and_then(|item| item.spans.get(index))
             .cloned()
             .ok_or(EditError::OutOfRange)?;
-        if !acceptable_binding(new_text) {
-            return Err(EditError::Rejected);
-        }
+        acceptable_binding(new_text)?;
         if self.source.get(range.clone()) == Some(new_text) {
             return Ok(());
         }
@@ -229,9 +227,7 @@ impl KeymapFile {
         let mut planned = Vec::with_capacity(edits.len());
         for (index, text) in edits {
             let text = text.trim();
-            if !acceptable_binding(text) {
-                return Err(EditError::Rejected);
-            }
+            acceptable_binding(text)?;
             let Some(slot) = seen.get_mut(*index) else {
                 return Err(EditError::OutOfRange);
             };
@@ -340,7 +336,9 @@ impl KeymapFile {
         if display_name.is_empty()
             || display_name.contains(['"', '\\', '\n', '\r', '<', '>', ';', '{', '}'])
         {
-            return Err(EditError::Rejected);
+            return Err(EditError::Rejected(
+                "a binding must be a behavior or a macro call, with no < > ; or newline".to_owned(),
+            ));
         }
         let Some(item) = self.layers.get(layer) else {
             return Err(EditError::OutOfRange);
@@ -518,10 +516,11 @@ fn layer_notice(file: &KeymapFile, layer: usize) -> LayerNotice {
 
 fn layer_target(binding: &str) -> Option<usize> {
     let mut parts = binding.split_whitespace();
-    match parts.next()? {
-        "&mo" | "&tog" | "&to" | "&lt" => parts.next()?.parse().ok(),
-        _ => None,
+    let behavior = parts.next()?;
+    if !LAYER_FIRST_ARG.contains(&behavior) {
+        return None;
     }
+    parts.next()?.parse().ok()
 }
 
 fn reaches(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
@@ -542,17 +541,89 @@ fn reaches(edges: &[Vec<usize>], start: usize) -> Vec<bool> {
     seen
 }
 
-fn acceptable_binding(text: &str) -> bool {
-    if text.is_empty() {
-        return false;
+/// Arguments each named behavior takes, after the behavior name.
+/// Behaviors not listed here (hand-written macros and custom behaviors)
+/// keep the permissive rule in [`acceptable_binding`].
+const BEHAVIOR_ARGS: &[(&str, usize)] = &[
+    ("&kp", 1),
+    ("&mo", 1),
+    ("&to", 1),
+    ("&tog", 1),
+    ("&sk", 1),
+    ("&sl", 1),
+    ("&kt", 1),
+    ("&msc", 1),
+    ("&mmv", 1),
+    ("&mkp", 1),
+    ("&bl", 1),
+    ("&rgb_ug", 1),
+    ("&ext_power", 1),
+    ("&stp", 1),
+    ("&lt", 2),
+    ("&mt", 2),
+    ("&trans", 0),
+    ("&none", 0),
+    ("&bootloader", 0),
+    ("&sys_reset", 0),
+    ("&caps_word", 0),
+    ("&studio_unlock", 0),
+    ("&gresc", 0),
+    ("&key_repeat", 0),
+];
+
+/// Behaviors whose first argument names a layer.
+const LAYER_FIRST_ARG: &[&str] = &["&mo", "&to", "&tog", "&lt"];
+
+fn acceptable_binding(text: &str) -> Result<(), EditError> {
+    let shape_ok = !text.is_empty()
+        && !text
+            .chars()
+            .any(|c| matches!(c, '<' | '>' | ';' | '{' | '}' | '\n' | '\r'))
+        && (text.starts_with('&')
+            || text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
+    if !shape_ok {
+        return Err(EditError::Rejected(
+            "a binding must be a behavior or a macro call, with no < > ; or newline".to_owned(),
+        ));
     }
-    if text
-        .chars()
-        .any(|c| matches!(c, '<' | '>' | ';' | '{' | '}' | '\n' | '\r'))
-    {
-        return false;
+    check_behavior_arity(text)
+}
+
+fn check_behavior_arity(text: &str) -> Result<(), EditError> {
+    let mut parts = text.split_whitespace();
+    let Some(behavior) = parts.next() else {
+        return Ok(());
+    };
+    let args: Vec<&str> = parts.collect();
+    // &bt takes a command, plus an index for BT_SEL only:
+    // `&bt BT_CLR` is one argument, `&bt BT_SEL 0` is two.
+    if behavior == "&bt" {
+        let wanted = match args.first() {
+            Some(&"BT_SEL") => 2,
+            Some(_) => 1,
+            None => {
+                return Err(EditError::Rejected(
+                    "&bt wants 1 or 2 arguments, got 0".to_owned(),
+                ));
+            }
+        };
+        if args.len() != wanted {
+            return Err(arity_error(behavior, wanted, args.len()));
+        }
+        return Ok(());
     }
-    text.starts_with('&') || text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+    let Some(&(_, wanted)) = BEHAVIOR_ARGS.iter().find(|(name, _)| *name == behavior) else {
+        return Ok(());
+    };
+    if args.len() != wanted {
+        return Err(arity_error(behavior, wanted, args.len()));
+    }
+    Ok(())
+}
+
+fn arity_error(behavior: &str, wanted: usize, found: usize) -> EditError {
+    let noun = if wanted == 1 { "argument" } else { "arguments" };
+    EditError::Rejected(format!("{behavior} wants {wanted} {noun}, got {found}"))
 }
 
 fn node_text<'a>(source: &'a str, node: Node<'_>) -> &'a str {
@@ -803,8 +874,76 @@ mod tests {
         let mut file = KeymapFile::parse(SAMPLE).unwrap();
         let before = file.source().to_owned();
         assert!(file.replace_binding(0, 0, "&kp A; &kp Z").is_err());
-        assert_eq!(file.replace_binding(0, 0, ""), Err(EditError::Rejected));
+        assert_eq!(
+            file.replace_binding(0, 0, ""),
+            Err(EditError::Rejected(
+                "a binding must be a behavior or a macro call, with no < > ; or newline".to_owned()
+            ))
+        );
         assert_eq!(file.source(), before);
+    }
+
+    #[test]
+    fn rejects_a_named_behavior_with_the_wrong_number_of_arguments() {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        let before = file.source().to_owned();
+        for (binding, message) in [
+            ("&mo", "&mo wants 1 argument, got 0"),
+            ("&kp", "&kp wants 1 argument, got 0"),
+            ("&kp N1 extra", "&kp wants 1 argument, got 2"),
+            ("&lt 3", "&lt wants 2 arguments, got 1"),
+            ("&none x", "&none wants 0 arguments, got 1"),
+            ("&bt", "&bt wants 1 or 2 arguments, got 0"),
+            ("&bt BT_SEL", "&bt wants 2 arguments, got 1"),
+            ("&bt BT_CLR 0", "&bt wants 1 argument, got 2"),
+        ] {
+            assert_eq!(
+                file.replace_binding(0, 0, binding),
+                Err(EditError::Rejected(message.to_owned())),
+                "{binding}"
+            );
+            assert_eq!(file.source(), before, "{binding}");
+        }
+        assert_eq!(
+            file.replace_bindings(0, &[(0, "&kp A"), (1, "&mo")]),
+            Err(EditError::Rejected(
+                "&mo wants 1 argument, got 0".to_owned()
+            ))
+        );
+        assert_eq!(file.source(), before);
+    }
+
+    #[test]
+    fn accepts_named_arities_and_unknown_behaviors() {
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        for binding in [
+            "&kp Q",
+            "&mo 2",
+            "&tog 1",
+            "&to 0",
+            "&lt 2 TAB",
+            "&mt LSHFT A",
+            "&sk LSHFT",
+            "&msc MOVE_X(-64)",
+            "&mmv MOVE_UP",
+            "&mkp LCLK",
+            "&bl BL_TOG",
+            "&rgb_ug RGB_TOG",
+            "&bt BT_SEL 0",
+            "&bt BT_CLR",
+            "&trans",
+            "&none",
+            "&bootloader",
+            "&caps_word",
+            "&macro_ver",
+            "&macro_quotes",
+            "&hm LCTRL S",
+            "MY_MACRO(A, B)",
+        ] {
+            file.replace_binding(0, 0, binding)
+                .unwrap_or_else(|error| panic!("{binding}: {error}"));
+            assert_eq!(file.binding(0, 0), Some(binding), "{binding}");
+        }
     }
 
     #[test]

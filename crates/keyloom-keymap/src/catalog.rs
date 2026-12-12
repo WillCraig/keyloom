@@ -732,8 +732,18 @@ const ROWS: &[(&str, &str, &str, &str, &str, bool)] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::{action_for_binding, search_actions};
-    use crate::key_label;
+    use super::{action_for_binding, actions, search_actions};
+    use crate::{KeymapFile, key_label};
+
+    #[test]
+    fn every_catalog_binding_passes_binding_validation() {
+        const SAMPLE: &str = "\n/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            display-name = \"Base\";\n            bindings = <&kp A>;\n        };\n    };\n};\n";
+        let mut file = KeymapFile::parse(SAMPLE).unwrap();
+        for action in actions() {
+            let result = file.replace_binding(0, 0, &action.binding);
+            assert!(result.is_ok(), "{}: {:?}", action.binding, result.err());
+        }
+    }
 
     #[test]
     fn an_empty_search_offers_a_short_start_list() {
