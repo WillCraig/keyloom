@@ -2266,7 +2266,7 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(editor.read(cx).keymap.binding(0, 15), Some("&kp LS(Q)"));
             assert_eq!(window.find("key-15").role(), Some(Role::Button));
-            assert_eq!(window.find("key-15").label(), Some("Base key 15: LS(Q)"));
+            assert_eq!(window.find("key-15").label(), Some("Base key 15: Shift Q"));
         })
         .expect("window");
         assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
