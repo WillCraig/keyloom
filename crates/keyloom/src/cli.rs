@@ -83,18 +83,10 @@ enum Command {
 
 pub fn launch(args: &[String]) -> Launch {
     let (json, dry_run, rest) = split_globals(args);
-    if rest
-        .iter()
-        .any(|arg| arg == "--help" || arg == "-h" || arg == "help")
-        && rest.len() == 1
-    {
+    if rest.len() == 1 && (rest[0] == "--help" || rest[0] == "-h" || rest[0] == "help") {
         return finish(json, Ok(help_report()));
     }
-    if rest
-        .iter()
-        .any(|arg| arg == "--version" || arg == "-V" || arg == "version")
-        && rest.len() == 1
-    {
+    if rest.len() == 1 && (rest[0] == "--version" || rest[0] == "-V" || rest[0] == "version") {
         return finish(json, Ok(version_report()));
     }
     if rest.is_empty() {
@@ -174,7 +166,7 @@ fn git_sha() -> Option<&'static str> {
 }
 
 fn version_report() -> Report {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::VERSION;
     let sha = git_sha();
     let human = match sha {
         Some(sha) => format!("keyloom {version} ({sha})"),

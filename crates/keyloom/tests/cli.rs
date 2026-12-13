@@ -123,14 +123,14 @@ fn help_and_usage_have_stable_exit_codes() {
 }
 
 #[test]
-fn version_reports_the_package_version_and_git_stamp() {
-    for flag in ["--version", "-V", "version"] {
-        let (code, stdout, stderr) = run(&[flag]);
-        assert_eq!(code, 0, "{flag}\n{stderr}");
+fn version_reports_the_git_derived_version() {
+    for spelling in ["--version", "-V", "version"] {
+        let (code, stdout, stderr) = run(&[spelling]);
+        assert_eq!(code, 0, "{spelling}\n{stderr}");
         assert_eq!(stderr, "");
         assert!(
-            stdout.starts_with(&format!("keyloom {}", env!("CARGO_PKG_VERSION"))),
-            "{flag}\n{stdout}"
+            stdout.starts_with(&format!("keyloom {}", keyloom::VERSION)),
+            "{spelling}\n{stdout}"
         );
     }
 
@@ -140,7 +140,7 @@ fn version_reports_the_package_version_and_git_stamp() {
     let value: Value = serde_json::from_str(&stdout).expect("version json");
     assert_eq!(value["ok"], true);
     assert_eq!(value["command"], "version");
-    assert_eq!(value["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(value["version"], keyloom::VERSION);
     match &value["git_sha"] {
         Value::Null => {}
         Value::String(sha) => {
@@ -155,6 +155,16 @@ fn version_reports_the_package_version_and_git_stamp() {
         }
         other => panic!("git_sha is neither a string nor null: {other}"),
     }
+
+    // MAJOR.MINOR.PATCH, or the marked fallback without git history.
+    let version = keyloom::VERSION;
+    let parts: Vec<&str> = version.split('.').collect();
+    assert_eq!(parts.len(), 3, "version {version} is not MAJOR.MINOR.PATCH");
+    assert!(
+        parts
+            .iter()
+            .all(|part| part.parse::<u32>().is_ok() || *part == "0+unknown")
+    );
 
     for argv in [&["--version", "extra"][..], &["version", "extra"][..]] {
         let (code, _, stderr) = run(argv);
