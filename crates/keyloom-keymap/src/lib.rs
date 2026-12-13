@@ -11,8 +11,9 @@ mod label;
 mod layout;
 mod modifiers;
 mod quick;
+mod replace;
 
-pub use catalog::{KeyAction, action_for_binding, search_actions};
+pub use catalog::{KeyAction, action_for_binding, describe_binding, search_actions};
 pub use error::{EditError, LayoutError, ParseError};
 pub use history::{EditHistory, HistoryStep};
 pub use keymap::{BlankBinding, Directive, DirectiveKind, KeymapFile, Layer, LayerNotice};
@@ -23,3 +24,4 @@ pub use quick::{
     LetterLayout, QuickEdit, QuickPreview, alt_gui_preview, function_preview,
     function_row_available, letter_preview, transparent_preview,
 };
+pub use replace::{BindingChange, LayerChange, LayerChangeKind, ReplacePreview, replace_preview};

@@ -40,6 +40,26 @@ proptest! {
     }
 
     #[test]
+    fn validate_rejects_a_bindings_less_layer(
+        broken_name in string_regex("[A-Za-z][A-Za-z0-9_]{0,15}").expect("name regex"),
+    ) {
+        let scratch = common::Scratch::new("validate-no-bindings");
+        let source = std::fs::read_to_string(common::fixture("synthetic/missing-bindings.keymap"))
+            .expect("fixture");
+        let source = source.replace("Broken", &broken_name);
+        let path = scratch.dir.join("board.keymap");
+        std::fs::write(&path, &source).expect("keymap");
+        let (code, stdout, _) = common::run(&["validate", common::utf8(&path), "--json"]);
+        prop_assert_eq!(code, 1, "{}", stdout);
+        prop_assert!(
+            stdout.contains(&format!("{broken_name} has no bindings")),
+            "{}",
+            stdout
+        );
+        prop_assert!(!stdout.contains("Spare has no bindings"), "{}", stdout);
+    }
+
+    #[test]
     fn validate_accepts_or_rejects_arbitrary_text_without_panic(
         text in "\\PC{0,240}",
     ) {

@@ -23,8 +23,8 @@ usage:
   keyloom validate <file.keymap>
   keyloom render <file.keymap> --out <layout.svg|layout.png>
   keyloom import <config-dir> [--out <file.keymap>]
-  keyloom --version
   keyloom help
+  keyloom --version
 Flags --json and --dry-run can sit anywhere. A numeric --key is a position.
 ";
 
@@ -158,10 +158,28 @@ fn help_report() -> Report {
     }
 }
 
+fn git_sha() -> Option<&'static str> {
+    match option_env!("KEYLOOM_GIT_SHA") {
+        Some(sha) if !sha.is_empty() => Some(sha),
+        _ => None,
+    }
+}
+
 fn version_report() -> Report {
+    let version = crate::VERSION;
+    let sha = git_sha();
+    let human = match sha {
+        Some(sha) => format!("keyloom {version} ({sha})"),
+        None => format!("keyloom {version}"),
+    };
     Report {
-        value: json!({"ok": true, "command": "version", "version": crate::VERSION}),
-        human: format!("keyloom {}", crate::VERSION),
+        value: json!({
+            "ok": true,
+            "command": "version",
+            "version": version,
+            "git_sha": sha,
+        }),
+        human,
     }
 }
 
@@ -268,7 +286,8 @@ fn set(
     let layout = read_layout(path)?;
     let index = resolve_key(&keymap, layout.as_ref(), layer, key)?;
     let before = keymap.binding(layer, index).unwrap_or("").to_owned();
-    let before_bytes = keymap.source().len();
+    let expected = keymap.source().to_owned();
+    let before_bytes = expected.len();
     keymap
         .replace_binding(layer, index, binding)
         .map_err(|error| failed(error.to_string()))?;
@@ -276,8 +295,13 @@ fn set(
     let changed = keymap.source().len() != before_bytes || before != after;
     let wrote = if changed && !dry_run {
         keymap
-            .write(path)
-            .map_err(|error| failed(format!("save failed: {error}")))?;
+            .write_if_unchanged(path, expected.as_bytes())
+            .map_err(|error| {
+                failed(format!(
+                    "layer {layer} key {index} at {}: save failed: {error}",
+                    path.display()
+                ))
+            })?;
         true
     } else {
         false
@@ -374,8 +398,22 @@ fn validate(path: &Path) -> Result<Report, CliError> {
     let layout_matches = layout
         .as_ref()
         .map(|item| keymap.matches_layout_len(item.len()));
-    if layout_matches == Some(false) {
-        problems.push("a layer has a different number of keys than info.json".to_owned());
+    for layer in keymap.layers() {
+        let name = layer.display_name().unwrap_or_else(|| layer.name());
+        if layer.is_empty() && !layer.is_reserved() {
+            problems.push(format!("{name} has no bindings"));
+        } else if let Some(layout) = &layout
+            && !layer.is_empty()
+            && layer.len() != layout.len()
+        {
+            problems.push(format!(
+                "{name} has {} {}, expected {} {}",
+                layer.len(),
+                keys_word(layer.len()),
+                layout.len(),
+                keys_word(layout.len())
+            ));
+        }
     }
     let json_matches = match json_beside(&keymap_path, None) {
         Some(json_path) => match compare_json(&keymap, &json_path) {
@@ -414,6 +452,10 @@ fn validate(path: &Path) -> Result<Report, CliError> {
             value: Some(value),
         })
     }
+}
+
+fn keys_word(count: usize) -> &'static str {
+    if count == 1 { "key" } else { "keys" }
 }
 
 fn problems_text(value: &Value) -> String {

@@ -1,4 +1,5 @@
-//! Compute `KEYLOOM_VERSION` from git at build time.
+//! Compute `KEYLOOM_VERSION` from git at build time, and stamp the
+//! short HEAD SHA into `KEYLOOM_GIT_SHA` for `--version`.
 //!
 //! Format is `MAJOR.MINOR.PATCH` where `MAJOR.MINOR` comes from
 //! `Cargo.toml` `[workspace.package] version` and `PATCH` follows
@@ -11,9 +12,11 @@
 //!
 //! When git history or the default-branch ref is missing (zip download,
 //! shallow clone), the build still succeeds with a clearly marked
-//! fallback `MAJOR.MINOR.0+unknown`. `bun script/version.ts --check`
-//! stays strict and fails loudly in that case.
+//! fallback `MAJOR.MINOR.0+unknown` (and an empty SHA stamp).
+//! `bun script/version.ts --check` stays strict and fails loudly in
+//! that case.
 
+use std::path::PathBuf;
 use std::process::Command;
 
 fn run_git(args: &[&str]) -> Option<String> {
@@ -131,7 +134,7 @@ fn major_minor(version: &str) -> Option<String> {
 fn compute_patch(starting_patch: u32, count_c: usize, count_b: usize) -> u32 {
     let count_c = u32::try_from(count_c).unwrap_or(u32::MAX);
     let count_b = u32::try_from(count_b).unwrap_or(u32::MAX);
-    starting_patch + count_c - count_b
+    starting_patch.saturating_add(count_c).saturating_sub(count_b)
 }
 
 fn compute_version(
@@ -171,19 +174,44 @@ fn resolve_version(baseline: &Baseline) -> Option<String> {
     ))
 }
 
+/// Re-run when git history moves so an incremental build never goes
+/// stale after a new commit or a fetch. `--git-common-dir` resolves
+/// the shared dir in linked worktrees: refs and `packed-refs` live
+/// there, while `HEAD` and its reflog live in the per-worktree git
+/// dir. Watching the current ref (via its symbolic full name), the
+/// `origin/main` ref, and `packed-refs` covers commits and fetches.
+fn watch_git_refs() {
+    if let Some(common) = run_git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]) {
+        let common = PathBuf::from(common);
+        println!(
+            "cargo:rerun-if-changed={}",
+            common.join("packed-refs").display()
+        );
+        println!(
+            "cargo:rerun-if-changed={}",
+            common.join("refs/remotes/origin/main").display()
+        );
+        if let Some(reference) = run_git(&["rev-parse", "--symbolic-full-name", "HEAD"]) {
+            println!(
+                "cargo:rerun-if-changed={}",
+                common.join(reference).display()
+            );
+        }
+    }
+    if let Some(dir) = run_git(&["rev-parse", "--path-format=absolute", "--git-dir"]) {
+        let dir = PathBuf::from(dir);
+        println!("cargo:rerun-if-changed={}", dir.join("HEAD").display());
+        println!(
+            "cargo:rerun-if-changed={}",
+            dir.join("logs/HEAD").display()
+        );
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../Cargo.toml");
-    // Re-run when git history moves so an incremental build never goes
-    // stale after a new commit. The git dir location is resolved at
-    // build time; HEAD and its log cover local commits, and packed-refs
-    // (plus the origin/main ref file) cover fetches.
-    if let Some(git_dir) = run_git(&["rev-parse", "--absolute-git-dir"]) {
-        println!("cargo:rerun-if-changed={git_dir}/HEAD");
-        println!("cargo:rerun-if-changed={git_dir}/logs/HEAD");
-        println!("cargo:rerun-if-changed={git_dir}/packed-refs");
-        println!("cargo:rerun-if-changed={git_dir}/refs/remotes/origin/main");
-    }
+    watch_git_refs();
 
     let version = match read_baseline() {
         Some(baseline) => match resolve_version(&baseline) {
@@ -193,4 +221,9 @@ fn main() {
         None => "0.0.0+unknown".to_owned(),
     };
     println!("cargo:rustc-env=KEYLOOM_VERSION={version}");
+
+    // Short HEAD SHA so `--version` can name the commit; empty
+    // outside a git checkout (packaged source tarball).
+    let sha = run_git(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_default();
+    println!("cargo:rustc-env=KEYLOOM_GIT_SHA={sha}");
 }

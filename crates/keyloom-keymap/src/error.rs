@@ -18,8 +18,8 @@ pub enum ParseError {
 pub enum EditError {
     #[error("that layer or key is not in the keymap")]
     OutOfRange,
-    #[error("a binding must be a behavior or a macro call, with no < > ; or newline")]
-    Rejected,
+    #[error("{0}")]
+    Rejected(String),
     #[error("the edit did not parse back as the same binding")]
     Unstable,
     #[error("that layer edit is not available")]
