@@ -31,7 +31,7 @@ File-mode Next slices 1 to 9 have shipped in the GPUI editor, in slice order as 
 - [x] Windows tests and the Windows build pass on GitHub-hosted runners.
 - [ ] Windows check no longer allowed to fail, and added to branch protection (#45).
 - [x] `--version` (#43): reports the package version and the short git SHA.
-- [ ] The git-derived versioning rule (#47).
+- [x] The git-derived versioning rule (#47): PATCH is the first-parent commit count from the baseline in `Cargo.toml`; `keyloom --version` reports it.
 - [ ] Early command-line release for Mac, Linux, and Windows with checksums, plus an AUR package for Arch and Omarchy (#50).
 - [x] Slice 9: replace the open file with another keymap (#44).
 - [ ] `macros.dtsi` editor without a 12-macro cap, and structured editors for home-row mods, tap dance, and mod-morph, while preserving raw round-tripping.

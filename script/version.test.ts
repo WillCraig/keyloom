@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -487,6 +487,83 @@ describe("deliberate-bump gate", () => {
         changed: false,
         declared: true,
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the base ref cannot be resolved", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keyloom-version-"));
+    try {
+      setupVersionedRepo(dir);
+      expect(() =>
+        checkIntentionalBump({ baseRef: "origin/does-not-exist-xyz", labels: [], body: "", cwd: dir }),
+      ).toThrow(/Cannot resolve base ref/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("allows a readable base Cargo.toml without baseline metadata (first baseline)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "keyloom-version-"));
+    try {
+      git(dir, "init -b main");
+      git(dir, "config user.email test@example.com");
+      git(dir, "config user.name Test");
+      commitFile(dir, "a.txt", "root");
+      const root = git(dir, "rev-parse HEAD");
+      // Base Cargo.toml predates the baseline metadata section.
+      writeFileSync(join(dir, "Cargo.toml"), '[workspace.package]\nversion = "0.1.0"\n');
+      git(dir, "add Cargo.toml");
+      git(dir, 'commit -m "package only"');
+      const base = git(dir, "rev-parse HEAD");
+      writeBaseline(dir, "0.1", root, 1);
+      expect(checkIntentionalBump({ baseRef: base, labels: [], body: "", cwd: dir })).toEqual({
+        changed: false,
+        declared: true,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("standalone --check-built", () => {
+  const script = join(findRepoRoot(), "script", "version.ts");
+  const missing = join(tmpdir(), "keyloom-version-missing", "keyloom");
+
+  it("exits non-zero for a nonexistent binary (--check-built= form)", () => {
+    const res = spawnSync("bun", ["run", script, `--check-built=${missing}`], {
+      cwd: findRepoRoot(),
+      encoding: "utf8",
+    });
+    expect(res.status).not.toBe(0);
+    expect(`${res.stdout}${res.stderr}`).toContain("No built binary found");
+  });
+
+  it("exits non-zero for a nonexistent binary (separate-arg form)", () => {
+    const res = spawnSync("bun", ["run", script, "--check-built", missing], {
+      cwd: findRepoRoot(),
+      encoding: "utf8",
+    });
+    expect(res.status).not.toBe(0);
+    expect(`${res.stdout}${res.stderr}`).toContain("No built binary found");
+  });
+});
+
+describe.if(process.platform !== "win32")("standalone --check-built positive case", () => {
+  it("accepts a built binary that reports the computed version", () => {
+    const script = join(findRepoRoot(), "script", "version.ts");
+    const dir = mkdtempSync(join(tmpdir(), "keyloom-version-bin-"));
+    try {
+      const bin = join(dir, "keyloom");
+      writeFileSync(bin, `#!/bin/sh\necho "keyloom ${resolveVersion()}"\n`, { mode: 0o755 });
+      const res = spawnSync("bun", ["run", script, `--check-built=${bin}`], {
+        cwd: findRepoRoot(),
+        encoding: "utf8",
+      });
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain(`Built product: keyloom ${resolveVersion()}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

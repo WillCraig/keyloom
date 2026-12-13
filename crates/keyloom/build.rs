@@ -134,7 +134,9 @@ fn major_minor(version: &str) -> Option<String> {
 fn compute_patch(starting_patch: u32, count_c: usize, count_b: usize) -> u32 {
     let count_c = u32::try_from(count_c).unwrap_or(u32::MAX);
     let count_b = u32::try_from(count_b).unwrap_or(u32::MAX);
-    starting_patch.saturating_add(count_c).saturating_sub(count_b)
+    starting_patch
+        .saturating_add(count_c)
+        .saturating_sub(count_b)
 }
 
 fn compute_version(
@@ -201,10 +203,7 @@ fn watch_git_refs() {
     if let Some(dir) = run_git(&["rev-parse", "--path-format=absolute", "--git-dir"]) {
         let dir = PathBuf::from(dir);
         println!("cargo:rerun-if-changed={}", dir.join("HEAD").display());
-        println!(
-            "cargo:rerun-if-changed={}",
-            dir.join("logs/HEAD").display()
-        );
+        println!("cargo:rerun-if-changed={}", dir.join("logs/HEAD").display());
     }
 }
 

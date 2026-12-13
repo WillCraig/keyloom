@@ -17,14 +17,18 @@
  *   bun script/version.ts --print-build-number   compute CURRENT_PROJECT_VERSION
  *   bun script/version.ts --check [--check-built]
  *                                                validate + PR-bump gate (CI step)
- *   bun script/version.ts --check-built binary.b  (or --check-built-app App.app)
+ *   bun script/version.ts --check-built <binary|App.app|Info.plist>
+ *                                                check one built product standalone
+ *                                                (also runs under --check --check-built);
+ *                                                exits non-zero when it is missing or
+ *                                                disagrees with the computed version
  *   bun script/version.ts --help                 show this help
  *
  * Tests: bun test script/version.test.ts
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 
 export interface VersionBaselineInfo {
@@ -74,12 +78,12 @@ export function computeLandingPatch(startingPatch: number, countMergeBase: numbe
   return computePatch(startingPatch, countMergeBase + 1, countB);
 }
 
-function git(args: string, cwd?: string): string {
-  return execSync(`git ${args}`, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "pipe"] }).trim();
+function git(args: string[], cwd?: string): string {
+  return execFileSync("git", args, { encoding: "utf8", cwd, stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
 export function firstParentCount(commit: string, cwd?: string): number {
-  const out = git(`rev-list --first-parent --count ${commit}`, cwd);
+  const out = git(["rev-list", "--first-parent", "--count", commit], cwd);
   const n = Number(out);
   if (!Number.isInteger(n) || n < 0) {
     throw new Error(`Unexpected first-parent count for ${commit}: "${out}"`);
@@ -88,14 +92,14 @@ export function firstParentCount(commit: string, cwd?: string): number {
 }
 
 export function mergeBase(a: string, b: string, cwd?: string): string {
-  return git(`merge-base ${a} ${b}`, cwd);
+  return git(["merge-base", a, b], cwd);
 }
 
 /** Prefer origin/main, fall back to local main. */
 export function resolveMainRef(cwd?: string): string {
   for (const ref of ["origin/main", "main"]) {
     try {
-      git(`rev-parse --verify ${ref}`, cwd);
+      git(["rev-parse", "--verify", ref], cwd);
       return ref;
     } catch {
       continue;
@@ -115,13 +119,13 @@ export function isCommitOnMainChain(opts: ResolveOptions = {}): boolean {
   const mainRef = opts.mainRef ?? resolveMainRef(opts.cwd);
   let commitSha: string;
   try {
-    commitSha = git(`rev-parse ${commit}`, opts.cwd);
+    commitSha = git(["rev-parse", commit], opts.cwd);
   } catch {
     return false;
   }
   let chain: string;
   try {
-    chain = git(`rev-list --first-parent ${mainRef}`, opts.cwd);
+    chain = git(["rev-list", "--first-parent", mainRef], opts.cwd);
   } catch {
     return false;
   }
@@ -403,7 +407,8 @@ export function checkBuiltBinary(binaryPath: string, cwd?: string): string {
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Built binary ${binaryPath} failed --version: ${msg}`);
   }
-  // `--version` prints "keyloom X.Y.Z" (or "keyloom X.Y.Z+unknown").
+  // `--version` prints "keyloom X.Y.Z" (or with a "(<short-sha>)" suffix,
+  // or the "keyloom X.Y.Z+unknown" fallback without git history).
   const m = out.match(/(\d+\.\d+\.\d+(?:\+unknown)?)/);
   if (m === null) {
     throw new Error(`Built binary version "${out}" is not MAJOR.MINOR.PATCH`);
@@ -427,16 +432,27 @@ export function defaultBuiltBinaryCandidates(cwd?: string): string[] {
 }
 
 function readBaselineFromGit(ref: string, cwd?: string): VersionBaselineInfo | null {
+  // Fail closed: an unresolvable base ref is an error, never a silent
+  // pass. Only a resolvable ref whose Cargo.toml is absent or lacks
+  // [workspace.metadata.keyloom] counts as establishing the first
+  // baseline (returns null); present-but-invalid metadata throws in
+  // parseBaselineCargoToml.
   try {
-    const text = execSync(`git show ${ref}:Cargo.toml`, {
-      encoding: "utf8",
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return parseBaselineCargoToml(text);
+    git(["rev-parse", "--verify", `${ref}^{commit}`], cwd);
   } catch {
+    throw new Error(`Cannot resolve base ref "${ref}" for the version-bump gate`);
+  }
+  let text: string;
+  try {
+    text = git(["show", `${ref}:Cargo.toml`], cwd);
+  } catch {
+    // The ref exists but predates Cargo.toml: first-baseline setup.
     return null;
   }
+  if (sectionText(text, "[workspace.metadata.keyloom]") === null) {
+    return null;
+  }
+  return parseBaselineCargoToml(text);
 }
 
 export function checkIntentionalBump(input: {
@@ -448,7 +464,9 @@ export function checkIntentionalBump(input: {
   const cwd = input.cwd;
   const base = readBaselineFromGit(input.baseRef, cwd);
   if (base === null) {
-    // Establishing the first baseline (base has no version file) is setup, not a bump.
+    // Establishing the first baseline (a readable base without
+    // baseline metadata) is setup, not a bump. An unreadable base ref
+    // throws in readBaselineFromGit instead of reaching here.
     return { changed: false, declared: true };
   }
   const head = readBaseline(cwd);
@@ -462,6 +480,32 @@ export function checkIntentionalBump(input: {
   return { changed: true, declared: hasLabel || bodyDeclares };
 }
 
+/**
+ * Verify a built product against the computed version. An explicit
+ * `.app`/`Info.plist` path checks the app plist; any other explicit
+ * path is run as a binary's `--version`. With no explicit path, the
+ * first built keyloom binary found is checked (throws when none
+ * exists). Throws on a missing or mismatched product.
+ */
+function checkBuiltProduct(builtValue: string | undefined): void {
+  if (builtValue !== undefined) {
+    if (builtValue.endsWith(".app") || builtValue.endsWith("Info.plist")) {
+      const built = checkBuiltApp(builtValue);
+      console.log(`Built product: CFBundleShortVersionString=${built.marketingVersion} CFBundleVersion=${built.buildNumber}`);
+    } else {
+      const reported = checkBuiltBinary(builtValue);
+      console.log(`Built product: keyloom ${reported}`);
+    }
+    return;
+  }
+  const candidates = defaultBuiltBinaryCandidates();
+  if (candidates.length === 0) {
+    throw new Error("No built keyloom binary found for --check-built (build first, e.g. cargo build --profile ci -p keyloom)");
+  }
+  const reported = checkBuiltBinary(candidates[0]!);
+  console.log(`Built product: keyloom ${reported}`);
+}
+
 function printUsage(): void {
   console.log([
     'Version logic for keyloom (Bun, never Node). See AGENTS.md "Versioning (hard rule)".',
@@ -472,6 +516,8 @@ function printUsage(): void {
     "                          validate version + PR-bump gate (the CI step)",
     "                            --check-built alone auto-checks a built binary if one exists",
     "                            --check-built=<binary-or-app> checks that explicit product",
+    "  --check-built <product> check a built binary/app standalone (no --check);",
+    "                          exits non-zero when the product is missing or mismatched",
     "  --base-ref=REF          base ref for the PR-bump gate (default: $BASE_REF or origin/main)",
     "  --help                  show this help",
     "",
@@ -486,7 +532,7 @@ function main(): void {
   const builtIndex = args.indexOf("--check-built");
   const builtValue = builtFlag
     ? builtFlag.slice("--check-built=".length)
-    : hasCheck && builtIndex >= 0
+    : builtIndex >= 0
       ? args[builtIndex + 1] && !args[builtIndex + 1]!.startsWith("-")
         ? args[builtIndex + 1]
         : undefined
@@ -513,6 +559,18 @@ function main(): void {
       // obviously unstamped value so the build still compiles.
       // `--check` still fails loudly on the same error.
       console.log("0.0.0");
+    }
+    return;
+  }
+  if (!hasCheck && (builtFlag !== undefined || builtIndex >= 0)) {
+    // Standalone --check-built: verify the built product and exit
+    // non-zero on a missing or mismatched one. Never fall through to
+    // printing the computed version.
+    try {
+      checkBuiltProduct(builtValue);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
     }
     return;
   }
@@ -579,29 +637,9 @@ function main(): void {
       check(join(root, "crates", "keyloom", "Cargo.toml"));
       check(join(root, "crates", "keyloom-ffi", "Cargo.toml"));
     }
-    if (builtValue !== undefined) {
+    if (builtValue !== undefined || builtIndex >= 0) {
       try {
-        if (builtValue.endsWith(".app") || builtValue.endsWith("Info.plist")) {
-          const built = checkBuiltApp(builtValue);
-          console.log(`Built product: CFBundleShortVersionString=${built.marketingVersion} CFBundleVersion=${built.buildNumber}`);
-        } else {
-          const reported = checkBuiltBinary(builtValue);
-          console.log(`Built product: keyloom ${reported}`);
-        }
-      } catch (err) {
-        console.error(err instanceof Error ? err.message : String(err));
-        process.exit(1);
-      }
-    } else if (builtIndex >= 0) {
-      // Bare --check-built: check the first built binary we find, if any.
-      const candidates = defaultBuiltBinaryCandidates();
-      if (candidates.length === 0) {
-        console.error("No built keyloom binary found for --check-built (build first, e.g. cargo build --profile ci -p keyloom)");
-        process.exit(1);
-      }
-      try {
-        const reported = checkBuiltBinary(candidates[0]!);
-        console.log(`Built product: keyloom ${reported}`);
+        checkBuiltProduct(builtValue);
       } catch (err) {
         console.error(err instanceof Error ? err.message : String(err));
         process.exit(1);
@@ -631,7 +669,14 @@ function main(): void {
         labels = [];
       }
       const body = process.env["PR_BODY"] ?? "";
-      const result = checkIntentionalBump({ baseRef, labels, body });
+      let result: ReturnType<typeof checkIntentionalBump>;
+      try {
+        result = checkIntentionalBump({ baseRef, labels, body });
+      } catch (err) {
+        // Fail closed: an unreadable base ref must never pass the gate.
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
       if (result.changed && !result.declared) {
         console.error(
           `MAJOR.MINOR or baseline changed vs ${baseRef} without a deliberate bump (add the "version-bump" label or mention version-bump in the PR body)`,
