@@ -40,11 +40,12 @@ jobs:
   resolve:
     name: resolve version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
@@ -73,6 +74,7 @@ jobs:
     name: release (${{ matrix.asset }})
     needs: resolve
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -87,17 +89,17 @@ jobs:
             target: x86_64-pc-windows-msvc
             asset: windows-x86_64.exe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.tag }}
           fetch-depth: 0
       - uses: ./.github/actions/rust-setup
         with:
           gui: "true"
+      # No `rustup target add`: every matrix leg builds for its
+      # runner's host triple, which rust-toolchain already installed.
       - name: Build
-        run: |
-          rustup target add ${{ matrix.target }}
-          cargo build --release -p keyloom --target ${{ matrix.target }}
+        run: cargo build --release -p keyloom --target ${{ matrix.target }}
       - name: Verify built binary reports the tag version
         run: |
           BIN="target/${{ matrix.target }}/release/keyloom"
@@ -108,7 +110,7 @@ jobs:
       - name: Run the built binary
         shell: bash
         run: target/${{ matrix.target }}/release/${{ matrix.asset == 'windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }} validate fixtures/adv360/stock.keymap
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: keyloom-${{ needs.resolve.outputs.version }}-${{ matrix.asset }}
           path: target/${{ matrix.target }}/release/${{ matrix.asset == 'windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }}
@@ -125,12 +127,13 @@ jobs:
     needs: [resolve, build]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == true }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: production
     permissions:
       contents: write
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Create GitHub release
