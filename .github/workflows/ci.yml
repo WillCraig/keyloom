@@ -95,7 +95,8 @@ jobs:
   # `firmware-build` job alone medians 11.5m across the last 13 ci
   # runs (step median 625s) while every other job finishes in <3m.
   # Its output only depends on the keymap crate, the Adv360 fixtures,
-  # the firmware scripts and this workflow, so on pull requests that
+  # the firmware scripts, the firmware-behavior tests and this
+  # workflow, so on pull requests that
   # touch none of those (GPUI-only, docs-only, version-only, ...) the
   # two firmware jobs are skipped instead of run. Pushes to main
   # always run firmware: the per-commit UF2 artifacts are the point.
@@ -130,7 +131,8 @@ jobs:
               script/firmware_diff.sh|script/firmware_diff.py|\
               script/test_firmware_diff.py|\
               .github/workflows/ci.yml|.github/actions/*|\
-              Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*)
+              Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|\
+              tests/firmware-behavior/*)
                 firmware=true ;;
             esac
           done <<< "$changed"
