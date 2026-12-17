@@ -14,11 +14,12 @@ on:
 permissions:
   contents: read
 
-# A manual dispatch supersedes an older manual run instead of queueing
-# a second 10-minute fuzz behind it. Scheduled runs never cancel and
-# are never cancelled by the expression below.
+# A manual dispatch supersedes an older manual run on the same ref
+# instead of queueing a second 10-minute fuzz behind it. Scheduled runs
+# use their own concurrency group, so a dispatch never cancels a
+# scheduled run.
 concurrency:
-  group: fuzz-${{ github.ref }}
+  group: fuzz-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:

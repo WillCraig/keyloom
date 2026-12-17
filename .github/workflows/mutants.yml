@@ -8,8 +8,11 @@ on:
 permissions:
   contents: read
 
+# A manual dispatch supersedes an older manual run on the same ref.
+# Scheduled runs use their own concurrency group, so a dispatch never
+# cancels a scheduled run.
 concurrency:
-  group: mutants-${{ github.ref }}
+  group: mutants-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
