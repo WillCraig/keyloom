@@ -1,6 +1,9 @@
 name: release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_call:
     inputs:
       tag:
@@ -116,12 +119,11 @@ jobs:
           path: target/${{ matrix.target }}/release/${{ matrix.asset == 'windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }}
           if-no-files-found: error
 
-  # No GitHub release is created without Althea's check. The automatic
-  # tag path (ci.yml `release` job) always passes publish=false, and this
-  # job additionally requires workflow_dispatch, so per-commit tags build
-  # and upload private artifacts only. Publishing needs a manual
-  # `workflow_dispatch` with publish=true on the `production` environment,
-  # which Will/Althea approve.
+  # No GitHub release is created without Althea's check. Tag pushes and
+  # workflow_call builds pass publish=false, and this job additionally
+  # requires workflow_dispatch, so v* tags build and upload private
+  # artifacts only. Publishing needs a manual `workflow_dispatch` with
+  # publish=true on the `production` environment, which Will/Althea approve.
   publish:
     name: publish GitHub release
     needs: [resolve, build]
