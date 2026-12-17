@@ -6,7 +6,11 @@ inputs:
     required: false
     default: rustfmt,clippy
   gui:
-    description: Install Linux libraries GPUI needs
+    description: >-
+      Linux libraries GPUI needs. "true" installs only the link-time
+      libraries (script/linux-gui-deps.sh --link-only); "smoke" also
+      installs the Xvfb/window-manager/screenshot stack the smoke job
+      needs. Any other value installs nothing extra.
     required: false
     default: "false"
 runs:
@@ -18,7 +22,16 @@ runs:
         components: ${{ inputs.components }}
     - uses: mozilla-actions/sccache-action@v0.0.11
     - uses: Swatinem/rust-cache@v2
-    - name: Linux GUI libraries
+      with:
+        # Keep the cache warm after a failed run (a failing PR used to
+        # leave the next run cold). Cargo fingerprints still guard
+        # correctness; this only widens when a snapshot is saved.
+        cache-on-failure: "true"
+    - name: Linux GUI libraries (link-time only)
       if: inputs.gui == 'true' && runner.os == 'Linux'
+      shell: bash
+      run: bash script/linux-gui-deps.sh --link-only
+    - name: Linux smoke-test libraries
+      if: inputs.gui == 'smoke' && runner.os == 'Linux'
       shell: bash
       run: bash script/linux-gui-deps.sh

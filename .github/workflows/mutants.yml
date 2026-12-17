@@ -8,6 +8,13 @@ on:
 permissions:
   contents: read
 
+# A manual dispatch supersedes an older manual run on the same ref.
+# Scheduled runs use their own concurrency group, so a dispatch never
+# cancels a scheduled run.
+concurrency:
+  group: mutants-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUSTC_WRAPPER: sccache
@@ -17,10 +24,11 @@ jobs:
   mutants:
     name: cargo-mutants (keyloom-keymap)
     runs-on: ubuntu-latest
+    # Last scheduled run took ~23m; cap a hung run at 2h instead of
+    # the 6h default.
+    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v7
       - name: Install mold linker
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
       - uses: ./.github/actions/rust-setup
@@ -30,7 +38,7 @@ jobs:
         run: cargo mutants --package keyloom-keymap --timeout-multiplier 3
       - name: Upload mutation report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: keyloom-keymap-mutants
           path: mutants.out/

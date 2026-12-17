@@ -14,6 +14,14 @@ on:
 permissions:
   contents: read
 
+# A manual dispatch supersedes an older manual run on the same ref
+# instead of queueing a second 10-minute fuzz behind it. Scheduled runs
+# use their own concurrency group, so a dispatch never cancels a
+# scheduled run.
+concurrency:
+  group: fuzz-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+
 env:
   CARGO_TERM_COLOR: always
   # rust-toolchain.toml pins 1.100.1 and overrides `rustup default nightly`.
@@ -32,15 +40,13 @@ jobs:
       CC: gcc
       CXX: g++
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@v7
       - name: C++ headers for libFuzzer
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ mold
       - uses: dtolnay/rust-toolchain@nightly
       - name: Cache cargo-fuzz
         id: cache-cargo-fuzz
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/cargo-fuzz
           key: cargo-fuzz-${{ env.CARGO_FUZZ_VERSION }}-x86_64-unknown-linux-musl
@@ -68,7 +74,7 @@ jobs:
         run: cargo +nightly fuzz run --target x86_64-unknown-linux-gnu parse -- "-max_total_time=${FUZZ_SECONDS}"
       - name: Upload crash artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-parse-artifacts
           path: fuzz/artifacts/
