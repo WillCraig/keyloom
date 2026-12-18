@@ -46,7 +46,8 @@ notices:
   (OFL-1.1) and RaTeX/unicode-normalization/wasmi. `math` is not in the
   current dependency graph.
 - Bundled asset licenses in the current graph: Inter fonts (OFL-1.1,
-  `crates/rune-text-fonts/assets/Inter-LICENSE.txt`); `rune-svg` path-stroke
+  `crates/rune-text-fonts/assets/Inter-LICENSE.txt`) and IBM Plex Mono
+  (OFL-1.1, `IBMPlexMono-LICENSE.txt` in the same crate); `rune-svg` path-stroke
   code (BSD-3-Clause, `crates/rune-svg/LICENSE-BSD-3-CLAUSE`); `rune-brotli`
   (`LICENSE-MIT` and `LICENSE-BSD-3-CLAUSE`); `rune-a11y`
   (`THIRD_PARTY_NOTICES.md`: AccessKit, Chromium and kurbo notices).

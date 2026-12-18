@@ -3,6 +3,10 @@
 # Never writes to fixtures/; all runs use a fresh temp copy of the Adv360 kit.
 set -euo pipefail
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "rune-smoke: FAIL python3 is required for the PNG/tree checks" >&2
+  exit 1
+fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 bin="${KEYLOOM_RUNE_BIN:-$root/target/debug/keyloom-rune}"
 fixture="$root/fixtures/adv360/stock.keymap"
@@ -20,7 +24,7 @@ done
 needs_build=0
 if [[ ! -x "$bin" ]]; then
   needs_build=1
-elif [[ -z "${KEYLOOM_RUNE_BIN:-}" ]] && { [[ "$root/crates/keyloom-rune/Cargo.toml" -nt "$bin" ]] || [[ "$root/Cargo.toml" -nt "$bin" ]] || [[ "$root/Cargo.lock" -nt "$bin" ]] || [[ -n "$(find "$root/crates/keyloom-rune/src" "$root/crates/keyloom-keymap/src" -name '*.rs' -newer "$bin" -print -quit)" ]]; }; then
+elif [[ -z "${KEYLOOM_RUNE_BIN:-}" ]] && { [[ "$root/crates/keyloom-rune/Cargo.toml" -nt "$bin" ]] || [[ "$root/crates/keyloom-keymap/Cargo.toml" -nt "$bin" ]] || [[ "$root/Cargo.toml" -nt "$bin" ]] || [[ "$root/Cargo.lock" -nt "$bin" ]] || [[ -n "$(find "$root/crates/keyloom-rune/src" "$root/crates/keyloom-keymap/src" "$root/fixtures/adv360" -type f -newer "$bin" -print -quit)" ]]; }; then
   needs_build=1
 fi
 if [[ "$needs_build" == "1" ]]; then

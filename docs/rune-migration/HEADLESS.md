@@ -142,9 +142,11 @@ Headless tests can drive a real `TextEdit` composition through
   empty `Ime::Preedit("", None, [])` cancels it without changing committed
   text. GPUI's scripted Escape path instead commits marked text, so real-IME
   Escape ordering is part of the blocked OS check.
-- The binding note follows preedit (`Left shift+Q` appears before commit), the
-  keymap bytes stay untouched until commit, and Enter during a preedit does not
-  submit the Welcome path field.
+- The binding note follows preedit (`Left shift+Q` appears before commit),
+  `Commit` changes only the field text (keymap bytes still change only on the
+  next commit trigger such as clicking another key, and disk is never written
+  until Save), and Enter during a preedit does not submit the Welcome path
+  field.
 - Each field keeps its own caret, selection, undo/redo and clipboard shortcuts;
   board Left/Right/Ctrl-Z do not fire while any field is focused.
 

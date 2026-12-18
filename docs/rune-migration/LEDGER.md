@@ -9,37 +9,37 @@ by a child. Task ids are the T3 delegated-task UUIDs.
 
 ## Honest count
 
-- **48 delegated agents ran** (6 research + 21 implementation/research/pre-work + 15 verification/gap-closure + 6 final audits).
+- **50 delegated agent tasks ran**, across **48 distinct scopes** plus **2 duplicate re-launches**:
+  the first final-audit batch lost its tool response on a validation error, so F1
+  and F2 were launched again; both the originals (#49, #50) and the re-launches
+  (#43, #44) completed and are counted. One delegate (F3 a11y, #45) failed with an
+  agent tool error after starting; the coordinator completed the tree-level a11y
+  audit directly in `notes/FINAL-a11y.md`.
 - Will asked for a swarm of 100. **100 did not run and is not claimed.** Keyloom's
   whole UI is one 1793-line file (`crates/keyloom/src/editor.rs`), so the honest
   scale is the work's real seams: 10 UI/state slices on disjoint files + 4 GPUI
-  parity-test port agents + 1 smoke-script agent,
-  2 state/shell parity reviews, 1 license audit, 1 scripted-proof plan, 1 upstream/
-  size risk note, 1 IME comparison, 10 adversarial/test-fidelity reviews, 6 per-row-group
-  parity verifications, 4 gap-closure test agents, 1 temp-dir hygiene pass, 6 final
-  audits. No make-work agents were created to inflate the count.
+  parity-test port agents + 1 smoke-script agent, 2 state/shell parity reviews,
+  1 license audit, 1 scripted-proof plan, 1 upstream/size risk note, 1 IME
+  comparison, 4 adversarial reviews, 6 per-row-group parity verifications,
+  4 gap-closure test agents, 1 temp-dir hygiene pass, 6 final audits (with 2
+  duplicate launches). No make-work agents were created to inflate the count.
 - Concurrency: at most **3 build-heavy agents** at a time (cargo target lock
   serializes builds); read-only research/review agents ran wider (6 in Wave 1,
   6–10 concurrent during Waves 3–4). One shared target dir (`keyloom/target`),
-  `CARGO_BUILD_JOBS=4`.
+  `CARGO_BUILD_JOBS=4`, `[profile.dev.package."*"] debug = false`.
 - One agent (IME comparison, #23) was cancelled after it had already written its
   deliverable `notes/IME-compare.md`; the notes were used and its conclusion was
   re-verified directly against the Rune source and `gpui-base` source.
-- One tool batch that launched the first two final-audit calls failed validation
-  on a third call (invalid role string) and its response with those two task ids
-  was lost; they may also have run as duplicate final-audit calls. They are not
-  counted in the 48 verified ids below (so at most 50 delegate calls were issued;
-  48 are tabulated with ids).
 
 ## Summary by wave
 
 | Wave | Purpose | Agents |
 | --- | --- | ---: |
 | 1 | Rune API research (read-only) | 6 |
-| 2 | Implementation slices, research, reviews, parity test port, smoke (incl. 1 cancelled after notes) | 21 |
+| 2 | Implementation slices, research, reviews, parity port, smoke (incl. 1 cancelled after notes) | 21 |
 | 3 | Adversarial reviews, per-row-group parity verification, gap-closure tests, hygiene | 15 |
-| 4 | Final src/repo/a11y/visual/portability/performance audits | 6 |
-| **Total** | | **48** |
+| 4 | Final src/repo/a11y/visual/portability/performance audits (incl. 2 duplicate re-launches; 1 failed) | 8 |
+| **Total** | | **50** |
 
 ## Wave 1 — Rune API research (read-only)
 
@@ -66,7 +66,7 @@ by a child. Task ids are the T3 delegated-task UUIDs.
 | 14 | `8d497b26-7651-444f-8e5f-6f69da658aa5` | REV-shell scaffold/string parity review | shell review | deepseek-v4.1-flash | completed |
 | 15 | `6ad9f9c7-9072-4e36-b8ba-0e050c80f599` | S4a Toolbar + layer tabs | S4a | deepseek-v4.1-flash | completed |
 | 16 | `494974fe-5c51-40e1-831b-6232224c14cf` | S4b Layer actions | S4b | deepseek-v4.1-flash | completed |
-| 17 | `dbe32ee5-5585-478d-bbf2-4eaa693e728f` | S4c Close prompt modal | S4c | deepseek-v4.1-flash | running |
+| 17 | `dbe32ee5-5585-478d-bbf2-4eaa693e728f` | S4c Close prompt modal | S4c | deepseek-v4.1-flash | completed |
 | 18 | `3126b249-6138-4951-bcc5-a89d75f4df38` | S6 Modifiers row | S6 | deepseek-v4.1-flash | completed |
 | 19 | `030707a3-edee-404c-a1eb-612a2f86b497` | S7 Quick layouts + preview panel | S7 | deepseek-v4.1-flash | completed |
 | 20 | `c8939d2c-c8fb-4922-9ed6-992772866e5a` | S9 Keyboard routing + focus model | S9 | deepseek-v4.1-flash | completed |
@@ -102,12 +102,14 @@ by a child. Task ids are the T3 delegated-task UUIDs.
 
 | # | Task id | Title | Slice / role | Model | Outcome |
 | ---: | --- | --- | --- | --- | --- |
-| 43 | `35bd6a2d-c513-4380-8d80-5c4c702bbf64` | F1 Final full-diff review: runtime src | final review | deepseek-v4.1-flash | running |
-| 44 | `88386cfa-b8e7-4407-b033-1af14b217f78` | F2 Final full-diff review: tests/docs/manifests consistency | final review | deepseek-v4.1-flash | running |
-| 45 | `acca16586-4d43-466f-95d4-05e5fe516887` | F3 Final a11y audit on scene trees | final review | deepseek-v4.1-flash | running |
-| 46 | `4f2b42da-3d51-4f12-a2c1-65b34f9dcb9f` | F4 Final visual/geometry audit of scene artifacts | final review | deepseek-v4.1-flash | running |
-| 47 | `6936dfa2-9b32-457e-be95-97bcae848a6a` | F5 Portability audit (Windows/macOS/Linux) | final review | deepseek-v4.1-flash | running |
-| 48 | `60449d26-8abd-4a4b-88c9-878bdec442c9` | F6 Performance/binary size note | final review | deepseek-v4.1-flash | running |
+| 43 | `35bd6a2d-c513-4380-8d80-5c4c702bbf64` | F1 Final full-diff review: runtime src | final review | deepseek-v4.1-flash | completed |
+| 44 | `88386cfa-b8e7-4407-b033-1af14b217f78` | F2 Final full-diff review: tests/docs/manifests consistency | final review | deepseek-v4.1-flash | completed |
+| 45 | `acca16586-4d43-466f-95d4-05e5fe516887` | F3 Final a11y audit on scene trees | final review | deepseek-v4.1-flash | failed (agent tool error; a11y audit completed directly by coordinator in notes/FINAL-a11y.md) |
+| 46 | `4f2b42da-3d51-4f12-a2c1-65b34f9dcb9f` | F4 Final visual/geometry audit of scene artifacts | final review | deepseek-v4.1-flash | completed |
+| 47 | `6936dfa2-9b32-457e-be95-97bcae848a6a` | F5 Portability audit (Windows/macOS/Linux) | final review | deepseek-v4.1-flash | completed |
+| 48 | `60449d26-8abd-4a4b-88c9-878bdec442c9` | F6 Performance/binary size note | final review | deepseek-v4.1-flash | completed |
+| 49 | `ce49f7cb-d241-452c-89b2-75472cd92cbe` | F1 (original batch) Final full-diff review: runtime src | final review (duplicate launch) | deepseek-v4.1-flash | completed |
+| 50 | `e35ec67a-955d-4bff-9f3f-a8ae6321cf3d` | F2 (original batch) Final full-diff review: tests/docs/manifests consistency | final review (duplicate launch) | deepseek-v4.1-flash | completed |
 
 ## Outcomes that changed the code
 
@@ -127,12 +129,22 @@ by a child. Task ids are the T3 delegated-task UUIDs.
   (bounded preview list), toolbar overflow (wrap + wrapping status), close
   prompt button order (Discard then Keep open), board keycap radius 6, removed
   `select_all_on_focus` from Binding to match GPUI refocus/Tab caret behavior,
-  moved keymap-arg/error ordering so `--help`/`--list-scenes`/`--scene` ignore a
-  stale path while a bad path still exits 1 cleanly, made the guide-flag
-  failure test deterministic (EISDIR instead of chmod), added panic-safe temp
-  dir RAII (0 leaked dirs), added 50+ gap tests (IME, five fields, paints,
-  cursor, tooltips, candidate sibling layout, stale previews, undo/redo error
+  made `--help`/`--list-scenes`/`--list-windows`/`--scene` ignore a stale path
+  while a bad path still exits 1 cleanly, made the guide-flag failure test
+  deterministic (EISDIR instead of chmod), added panic-safe temp dir RAII
+  (0 leaked dirs), added 50+ gap tests (IME, five fields, paints, cursor,
+  tooltips, candidate sibling layout, stale previews, undo/redo error
   catalogue, save-failure suffix, zoom hit testing, field rendered text).
 - **ADV4 blocker fixed**: removed unconditional Unix-only permissions code from
   the guide test so the Windows test compile is not blocked by it.
+- **F1/F2 finale**: added `--list-windows` to path-ignoring tooling flags,
+  primed the search cache at open, removed dead public constants, updated
+  README/HEADLESS/PINS/THIRD-PARTY/script freshness checks, and pinned
+  `KeyPlatform::Linux` in the non-macOS chord test (F5's one macOS CI blocker).
+- **Final-delta verification note**: the last small fixes after commit
+  `e888be5` were made while Delvargo's disk hit 0 bytes free and the coordinator
+  halted builds/tests. The 276-test workspace gate, clippy and smoke logs were
+  captured on `e888be5`; the final delta (list-windows ignore, open-time cache
+  prime, dead-constant removal, keyboard platform pin, docs/script text) was not
+  re-built at halt time and must be re-gated once disk recovers.
 

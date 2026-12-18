@@ -18,13 +18,16 @@
 - `Cargo.lock`: 861 → 919 packages (+57 Rune workspace git crates + the
   `keyloom-rune` workspace crate; 0 new crates.io packages; 859 registry
   packages unchanged).
+- Workspace profile: `[profile.dev.package."*"]` and `[profile.ci.package."*"]`
+  set `debug = false` (dependencies build without debug info, including GPUI's;
+  workspace crates keep line tables) to keep the shared target small.
 - `deny.toml`: `[sources] allow-git = ["https://github.com/anomalyco/rune"]`
   with `unknown-git = "deny"` kept; `"OFL-1.1"` added to the license allowlist
   for `rune-text-fonts` (Inter fonts). `rune-svg` is `MIT AND BSD-3-Clause`.
   No GPL/unknown-license crate is in the graph. See `THIRD-PARTY.md`.
 - Upstream churn: `git log --since=30.days --oneline | wc -l` in the clone at
-  the pinned rev was 5716 (2026-11-17T20:56:23-06:00 through the pin;
-  2026-12-18T01:42:33Z). Treat `dev` as moving quickly; bumping the pin is a
+  the pinned rev was 5716 (counted at 2026-12-18T01:42:33Z; the window ran from
+  2026-11-17T20:56:23-06:00 through the pin commit at 2026-12-18T00:47:30Z). Treat `dev` as moving quickly; bumping the pin is a
   deliberate change with the same gate.
 - macOS/Windows: Rune has native code for both (AppKit window/IME/a11y, Win32
   window/IMM32/UI Automation), but this PR verifies Linux only. Upstream CI on

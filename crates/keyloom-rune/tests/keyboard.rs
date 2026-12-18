@@ -243,6 +243,9 @@ fn fields_keep_focus_caret_and_own_undo_from_board_shortcuts() {
 #[allow(clippy::too_many_lines)]
 fn board_undo_and_redo_chords_restore_bytes_without_writing() {
     let (_dir, path, original, mut rt) = open_temp("keyboard-undo-redo");
+    // This test drives the non-macOS host shapes ({cmd, ctrl}); pin the platform
+    // so it behaves the same on a macOS CI runner (which defaults to Mac).
+    rt.set_key_platform(rune::KeyPlatform::Linux);
     click(&mut rt, "key-0");
     type_text(&mut rt, "&kp Q");
     focus_board(&mut rt);
