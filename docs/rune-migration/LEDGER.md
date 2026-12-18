@@ -141,10 +141,16 @@ by a child. Task ids are the T3 delegated-task UUIDs.
   primed the search cache at open, removed dead public constants, updated
   README/HEADLESS/PINS/THIRD-PARTY/script freshness checks, and pinned
   `KeyPlatform::Linux` in the non-macOS chord test (F5's one macOS CI blocker).
-- **Final-delta verification note**: the last small fixes after commit
-  `e888be5` were made while Delvargo's disk hit 0 bytes free and the coordinator
-  halted builds/tests. The 276-test workspace gate, clippy and smoke logs were
-  captured on `e888be5`; the final delta (list-windows ignore, open-time cache
-  prime, dead-constant removal, keyboard platform pin, docs/script text) was not
-  re-built at halt time and must be re-gated once disk recovers.
+- **Final-delta verification (resolved)**: the small fixes after `e888be5`
+  were re-gated on pushed head `8ff0d781333273d13e855f0550ee20eead7d2b43`
+  (`8ff0d78`) after disk recovery, on a fresh `target/` with
+  `CARGO_BUILD_JOBS=4`: `cargo fmt --all --check` exit 0; full
+  `bash script/test.sh` **276 passed / 0 failed / 0 ignored** across 38 binaries
+  (keyloom 46, keyloom-keymap 81, keyloom-rune 149); workspace clippy both
+  variants and `clippy -p keyloom-rune --all-targets -- -D warnings` exit 0;
+  `cargo test -p keyloom-rune --all-targets` **149 passed / 0 failed** across
+  22 binaries; `bash script/rune_smoke.sh` exit 0 (`rune-smoke: OK`, fixture
+  sha256 `21e247ecc246c6c2a8c546cf0f14c65a432de1c992770cda64ec71caa4db4751`).
+  This note is in the docs-only follow-up commit after the gate; the gate sha
+  is `8ff0d78` and the docs sha is the commit adding this text.
 
