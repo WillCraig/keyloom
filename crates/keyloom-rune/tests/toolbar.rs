@@ -146,7 +146,7 @@ fn save_button_writes_and_undo_after_save_leaves_disk_alone() {
     assert_eq!(rt.state.ed().keymap.binding(0, 0), Some("&kp EQUAL"));
     let still_saved = std::fs::read_to_string(&path).expect("saved keymap");
     assert_eq!(still_saved, saved);
-    assert!(still_saved != original);
+    assert_ne!(still_saved, original);
 
     click(&mut rt, "save");
     assert_eq!(label(&rt, "status"), "Saved");

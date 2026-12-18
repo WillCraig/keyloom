@@ -30,7 +30,7 @@ pub fn palette() -> Palette {
         accent: Color::srgb(0x00e2_a14a),
         ink: Color::srgb(0x00f4_f0e6),
         ink_on_accent: Color::srgb(0x001a_140c),
-        ink_muted: Color::srgb(0x00b8_b2_a6),
+        ink_muted: Color::srgb(0x00b8_b2a6),
         hover: Color::srgb(0x0034_3140),
         scrim: Color::BLACK.alpha(0.45),
     }
@@ -44,7 +44,7 @@ pub const KEYCAP: TextStyle = TextStyle::new(12.0, 400.0);
 pub const TITLE: TextStyle = TextStyle::new(14.0, 600.0);
 /// Monospace status/rows where useful (Rune's `MONO_CAPTION` is sans unless `.mono()`).
 pub const MONO: TextStyle = type_::MONO_CAPTION.mono();
-pub const INPUT: TextStyle = TextStyle::new(14.0, 400.0);
+pub const INPUT: TextStyle = SMALL;
 
 pub const PX_SM: f32 = 12.0;
 pub const PX_MD: f32 = 16.0;
@@ -72,12 +72,6 @@ pub fn button(key: impl Into<String>, label: &str, p: &Palette) -> El {
         .child(text(label.to_owned()).font(SMALL).color(p.ink))
 }
 
-/// A single-line body label in the window ink colour.
-#[must_use]
-pub fn label(content: impl Into<String>, p: &Palette) -> El {
-    text(content.into()).font(SMALL).color(p.ink)
-}
-
 /// The status line: `role=status` with its accessible name equal to the text.
 #[must_use]
 pub fn status(key: &'static str, message: &str, p: &Palette) -> El {
@@ -87,12 +81,6 @@ pub fn status(key: &'static str, message: &str, p: &Palette) -> El {
         .label(message.to_owned())
         .font(SMALL)
         .color(p.ink)
-}
-
-/// A flat labelled row in the BAR colour used by the finder and replace panels.
-#[must_use]
-pub fn bar_col(p: &Palette) -> El {
-    rune::col().w_full().fill(p.bar)
 }
 
 /// A small keyed row whose text is also its accessible label (preview rows).

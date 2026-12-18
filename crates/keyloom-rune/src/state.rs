@@ -6,6 +6,7 @@
 //! same history steps, same disk-safety rules. The view layer only renders this
 //! state and turns the returned focus targets into `Tx::focus` calls.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use keyloom_keymap::{
@@ -78,12 +79,14 @@ pub struct Keyloom {
 impl Keyloom {
     #[must_use]
     pub fn welcome() -> Self {
-        let mut welcome = WelcomeState::default();
-        welcome.status = "Open a keymap.".to_owned();
-        welcome.path.focused = true;
+        let mut path = TextEdit::new("");
+        path.focused = true;
         Self {
             screen: Screen::Welcome,
-            welcome,
+            welcome: WelcomeState {
+                path,
+                status: "Open a keymap.".to_owned(),
+            },
             editor: None,
         }
     }
@@ -122,7 +125,7 @@ impl Keyloom {
     pub fn welcome_open_typed(&mut self) -> Option<&'static str> {
         let text = EditorState::live_text(&self.welcome.path).trim().to_owned();
         if text.is_empty() {
-            self.welcome.status = "Type a keymap path.".to_owned();
+            "Type a keymap path.".clone_into(&mut self.welcome.status);
             return None;
         }
         let path = PathBuf::from(&text);
@@ -162,6 +165,12 @@ pub struct EditorState {
     pub status: String,
     pub show_guide: bool,
     pub close_prompt: bool,
+    /// Search cache: the query whose matches are in `matches`, refreshed once
+    /// per changed query (mirrors GPUI's `shown_query`/`matches` snapshot read
+    /// during render and on submit/pick). The query is the live field text
+    /// with any IME preedit spliced in (`live_text`).
+    shown_query: RefCell<Option<String>>,
+    matches: RefCell<Vec<Pick>>,
     /// Bytes last loaded or last saved. The window can differ from this again.
     pub disk: String,
     pub bundled: bool,
@@ -199,6 +208,8 @@ impl EditorState {
             status: String::new(),
             show_guide,
             close_prompt: false,
+            shown_query: RefCell::new(None),
+            matches: RefCell::new(Vec::new()),
             disk,
             bundled,
             scale: 1.0,
@@ -237,6 +248,8 @@ impl EditorState {
             status: String::new(),
             show_guide: true,
             close_prompt: false,
+            shown_query: RefCell::new(None),
+            matches: RefCell::new(Vec::new()),
             disk,
             bundled: true,
             scale: 1.0,
@@ -686,7 +699,7 @@ impl EditorState {
         {
             Ok(()) => {
                 self.disk = self.keymap.source().to_owned();
-                self.status = "Saved".to_owned();
+                "Saved".clone_into(&mut self.status);
             }
             Err(error) => {
                 let place = self
@@ -731,21 +744,38 @@ impl EditorState {
         self.close_prompt = false;
     }
 
+    /// The search hits for the live field text (committed text plus any IME
+    /// preedit), cached per query like GPUI's `shown_query`/`matches`.
     #[must_use]
     pub fn search_matches(&self) -> Vec<Pick> {
-        search_actions(&Self::live_text(&self.search))
+        let query = Self::live_text(&self.search);
+        if self.shown_query.borrow().as_deref() == Some(query.as_str()) {
+            return self.matches.borrow().clone();
+        }
+        let matches: Vec<Pick> = search_actions(&query)
             .into_iter()
             .map(|action| Pick {
                 binding: action.binding.clone(),
                 title: action.title.clone(),
                 detail: action.detail.clone(),
             })
-            .collect()
+            .collect();
+        *self.shown_query.borrow_mut() = Some(query);
+        let mut cache = self.matches.borrow_mut();
+        *cache = matches;
+        cache.clone()
+    }
+
+    /// The last rendered search snapshot (GPUI's `self.matches`): Enter and
+    /// pick clicks apply what the user sees, not a newer list recomputed after
+    /// the search text changed without a render.
+    fn cached_matches(&self) -> Vec<Pick> {
+        self.matches.borrow().clone()
     }
 
     pub fn apply_first(&mut self) {
         let Some(binding) = self
-            .search_matches()
+            .cached_matches()
             .first()
             .map(|pick| pick.binding.clone())
         else {
@@ -757,7 +787,7 @@ impl EditorState {
 
     pub fn apply_pick(&mut self, index: usize) {
         let Some(binding) = self
-            .search_matches()
+            .cached_matches()
             .get(index)
             .map(|pick| pick.binding.clone())
         else {
@@ -941,15 +971,6 @@ pub fn layout_mismatch_for(keymap: &KeymapFile, expected: usize) -> String {
 #[must_use]
 pub fn keys_word(count: usize) -> &'static str {
     if count == 1 { "key" } else { "keys" }
-}
-
-#[must_use]
-pub fn history_chords() -> (&'static str, &'static str) {
-    if cfg!(target_os = "macos") {
-        ("cmd-z", "cmd-shift-z")
-    } else {
-        ("ctrl-z", "ctrl-shift-z")
-    }
 }
 
 /// The next key that has a binding. Stays put at either end. `None` when this

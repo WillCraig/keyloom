@@ -5,15 +5,18 @@ use std::path::PathBuf;
 use keyloom_keymap::LetterLayout;
 use rune::{App, AppSpec, CloseResponse, Cx, El, Tx, col};
 
-use crate::state::{BUNDLED_STOCK, EditorState, Keyloom, Screen, ZOOM_STEP, prepare_open};
+use crate::state::{BUNDLED_STOCK, EditorState, Keyloom, prepare_open};
 use crate::theme;
 use crate::{board, close, finder, focus, guide, layers, quick, replace, toolbar, welcome};
 
 /// Windowed size of Keyloom's single window (A4).
 pub const SIZE: (f32, f32) = (1240.0, 760.0);
 
+/// One named scene: its name and the function that sets up its state.
+pub type Scene = (&'static str, fn(&mut Keyloom));
+
 /// Named states for `--snap`, `--tree` and `--scene`.
-pub const SCENES: &[(&str, fn(&mut Keyloom))] = &[
+pub const SCENES: &[Scene] = &[
     ("welcome", scene_welcome),
     ("board", scene_board),
     ("finder", scene_finder),
@@ -65,6 +68,8 @@ pub fn app_with_editor(editor: EditorState) -> App<Keyloom> {
 }
 
 /// Open `path` (checking the keymap and layout first) and run the window.
+/// Main routes tooling-only invocations (`--help`, `--list-scenes`, `--scene`)
+/// to `run_ask`, so a tooling flag can never be preempted by a path error.
 pub fn run(path: PathBuf) -> Result<(), String> {
     prepare_open(&path)?;
     let editor = EditorState::open(path)?;
@@ -181,13 +186,4 @@ fn scene_close_prompt(s: &mut Keyloom) {
     editor.close_prompt = true;
     *s = Keyloom::editor_state(editor);
     rune::scene_focus(focus::CLOSE_KEEP, false);
-}
-
-/// Zoom step used by the toolbar; kept here for tests to compute bounds.
-pub const ZOOM_FACTOR: f32 = ZOOM_STEP;
-
-/// Window screen predicate used by tests.
-#[must_use]
-pub fn on_editor(s: &Keyloom) -> bool {
-    s.screen == Screen::Editor && s.editor.is_some()
 }

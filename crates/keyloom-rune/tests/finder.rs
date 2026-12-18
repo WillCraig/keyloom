@@ -87,7 +87,7 @@ fn search_updates_picks_live_and_empty_query_shows_featured() {
     assert_eq!(field_value(&rt, "find-key"), "");
     let featured = oracle_labels("");
     assert_eq!(featured.len(), search_actions("").len());
-    assert!(!featured.is_empty());
+    assert_ne!(featured.len(), 0);
     assert!(featured.len() <= 8);
     assert_eq!(pick_labels(&rt), featured);
     assert!(visible(&rt, "pick-0"));
@@ -132,7 +132,7 @@ fn search_enter_applies_top_match_and_no_match_reports() {
     backspaces(&mut rt, 1);
     assert_eq!(field_value(&rt, "find-key"), "");
     type_text(&mut rt, "zzzz");
-    assert!(pick_labels(&rt).is_empty());
+    assert_eq!(pick_labels(&rt).len(), 0);
     press(&mut rt, Key::Enter);
     assert_eq!(ed(&rt).status, with_disk("No matching key"));
     assert_eq!(rt.state.ed().keymap.binding(0, 0), Some("&kp Q"));

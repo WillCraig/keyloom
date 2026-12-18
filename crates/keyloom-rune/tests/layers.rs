@@ -34,7 +34,7 @@ fn rename_status(rt: &Runtime<Keyloom>, name: &str) -> String {
 
 #[test]
 fn stock_layer_actions_show_rename_and_clear_buttons() {
-    let rt = runtime_for_source("layers-stock", STOCK);
+    let (_dir, rt) = runtime_for_source("layers-stock", STOCK);
     assert!(visible(&rt, "layer-actions"));
     assert_eq!(field_value(&rt, "layer-name"), "Base");
     assert_eq!(role(&rt, "layer-name"), "textbox");
@@ -46,12 +46,12 @@ fn stock_layer_actions_show_rename_and_clear_buttons() {
     assert_eq!(role(&rt, "clear-none"), "button");
     assert_eq!(label(&rt, "clear-none"), "Clear to none");
     assert!(!visible(&rt, "fill-from-0"));
-    assert!(fill_keys(&rt).is_empty());
+    assert_eq!(fill_keys(&rt).len(), 0);
 }
 
 #[test]
 fn empty_layer_shows_fill_buttons_for_other_non_empty_layers() {
-    let mut rt = runtime_for_source("layers-empty", STOCK);
+    let (_dir, mut rt) = runtime_for_source("layers-empty", STOCK);
     rt.update(|s, _| {
         s.ed_mut().select_layer(4);
     });

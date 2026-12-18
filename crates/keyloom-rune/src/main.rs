@@ -35,7 +35,6 @@ fn consumes_next(specs: &[FlagSpec], args: &[String], index: usize) -> bool {
     };
     let next = args.get(index + 1);
     match flag.value {
-        FlagValue::None => false,
         FlagValue::Required(_) => true,
         FlagValue::Optional(_) => match flag.name {
             "--keys" => next.is_some_and(|value| KEY_CORNERS.contains(&value.as_str())),
@@ -53,8 +52,7 @@ pub fn keymap_arg(args: &[String]) -> Option<PathBuf> {
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
-        if let Some(flag) = lookup(specs, arg) {
-            let _ = flag;
+        if lookup(specs, arg).is_some() {
             if consumes_next(specs, args, index) {
                 index += 1;
             }
@@ -66,6 +64,18 @@ pub fn keymap_arg(args: &[String]) -> Option<PathBuf> {
     None
 }
 
+/// Tooling invocations that do not need an editor opened from a path:
+/// help/listing exits before the app exists, and `--scene` replaces the
+/// initial state anyway (a scene is a deterministic fixture snapshot).
+fn ignores_editor_path(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--scene" | "--help" | "-h" | "--list-scenes" | "--list-stories"
+        )
+    })
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() == 1 && (args[0] == "--version" || args[0] == "-V") {
@@ -73,8 +83,8 @@ fn main() {
         return;
     }
     let result = match keymap_arg(&args) {
-        Some(path) => keyloom_rune::run(path),
-        None => keyloom_rune::run_ask(),
+        Some(path) if !ignores_editor_path(&args) => keyloom_rune::run(path),
+        _ => keyloom_rune::run_ask(),
     };
     if let Err(error) = result {
         eprintln!("{error}");
@@ -183,5 +193,25 @@ mod tests {
     #[test]
     fn missing_required_value_leaves_no_path() {
         assert_eq!(keymap_arg(&args(&["--snap"])), None);
+    }
+
+    #[test]
+    fn scenes_and_info_flags_ignore_an_editor_path() {
+        assert!(ignores_editor_path(&args(&[
+            "--scene",
+            "board",
+            "/bad.keymap"
+        ])));
+        assert!(ignores_editor_path(&args(&[
+            "--list-scenes",
+            "/bad.keymap"
+        ])));
+        assert!(ignores_editor_path(&args(&["--help", "/bad.keymap"])));
+        assert!(!ignores_editor_path(&args(&[
+            "--snap",
+            "out.png",
+            "stock.keymap"
+        ])));
+        assert!(!ignores_editor_path(&args(&["stock.keymap"])));
     }
 }

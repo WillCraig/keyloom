@@ -148,7 +148,7 @@ fn qwerty_preview_matches_oracle_and_second_transparent_is_nothing_to_change() {
     assert_eq!(label(&rt, "status"), with_disk("Edited"));
 
     let oracle = transparent_preview(&ed(&rt).keymap, 0).expect("oracle");
-    assert!(oracle.changes.is_empty());
+    assert_eq!(oracle.changes.len(), 0);
     click(&mut rt, "quick-trans");
     assert_eq!(label(&rt, "status"), with_disk("Preview"));
     assert_eq!(ed(&rt).preview.as_ref(), Some(&oracle));

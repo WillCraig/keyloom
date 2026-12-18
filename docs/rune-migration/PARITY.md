@@ -4,6 +4,11 @@ Audit date: 2026-12-18. Base: `main` at `735130b8ab5bc7d07d0c553c2842ecfe8736c2e
 (`Merge pull request #74 from WillCraig/t3/64183475`, 2026-12-17). This file is
 documentation only; no code changed.
 
+> **Implementation status (2026-12-18):** the Rune implementation
+> (`crates/keyloom-rune`, alongside the untouched GPUI `keyloom` binary until the
+> S13 cutover is approved) is tracked row-by-row in [§9](#9-rune-implementation-status-2026-12-18).
+> The audit rows in sections 1–8 are preserved as written.
+
 Every line reference below is in the base commit. Paths are relative to the
 repository root. `crates/keyloom/src/editor.rs` is the only file that imports
 `gpui_kit`; the keymap crate, the CLI, and the software picture renderer are
@@ -346,3 +351,145 @@ entry swap in `lib.rs`/`main.rs`/`cli.rs`.
   the tag version"; PR #75's checks all passed. Not caused by this audit.
 - **Disk**: GPUI `target/` is ~2.1 GB for this repo alone; keep one target dir,
   do not clone Rune into the keyloom workspace, and watch shared `/home` space.
+
+## 9. Rune implementation status (2026-12-18)
+
+Implementation: `crates/keyloom-rune` (new crate/binary `keyloom-rune`) on Rune
+rev `c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47`. GPUI `keyloom` and
+`keyloom-keymap` are untouched and still green; the S13 cutover (K5/K13/K14)
+is intentionally held for Will's approval. Every row below is either `done`
+(implemented and proven by a named passing test, scene, or smoke check on
+Linux headless) or `blocked` (deferred by scope/hardware); no row is missing.
+Test names refer to `crates/keyloom-rune/tests/`; commands and evidence paths
+are in `HEADLESS.md` and the PR body.
+
+Tally: **90 done**, **3 blocked/deferred to S13 cutover** (K5, K13, K14).
+Two of the 90 (J1, J11) are `done (headless)` with a `blocked` real-OS IME
+aspect: macOS NSTextInputClient, Windows IMM32, Wayland text-input-v3, dead
+keys, candidate windows, native clipboard and macOS/Windows builds are not
+verified here (Linux only; upstream macOS/Windows CI unverified).
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| A1 | done | done — tests/shell.rs::welcome_shows_heading_path_field_open_button_and_status; tests/parity_gaps_board.rs::a1_welcome_heading_text_present; scene `welcome` (smoke) |
+| A2 | done | done — tests/shell.rs::welcome_empty_enter_and_bad_path_report_in_status; tests/parity_03_welcome_board.rs::opens_a_path_zooms_and_keeps_unsaved_bytes |
+| A3 | done | done — tests/parity_gaps_more.rs::a3_root_stack_order; scene/root order in src/shell.rs |
+| A4 | done | done (headless) — tests/shell.rs::window_spec_is_named_keyloom_at_1240_by_760; smoke viewport 1240×760 for all scenes; native titlebar chrome not observable headless |
+| A5 | done | done — tests/toolbar.rs::toolbar_shows_labels_roles_file_name_status_and_layer_tabs + button behaviour tests |
+| A6 | done | done — tests/toolbar.rs::status_shows_dirty_suffix_until_saved; tests/parity_01_editing.rs (dirty/clean statuses) |
+| A7 | done | done — tests/toolbar.rs::clicking_layer_tabs_switches_layer_and_clears_selection; tests/parity_gaps_board.rs::a7_layer_tab_falls_back_to_node_name_without_display_name; scripted smoke layer fills; layer tabs get role button via on_press (click-only, not a Tab stop) |
+| A8 | done | done — tests/toolbar.rs::zoom_buttons_scale_keycaps_and_clamp; tests/board.rs::zoom_scales_keycaps_and_clamps; tests/parity_gaps_board.rs::c10_board_inner_size_follows_zoom; tests/parity_gaps_more.rs::zoom_hit_testing_follows_drawn_rect |
+| A9 | done | done — tests/close.rs (7 tests: clean/dirty modal, inert background, focus, Keep open, Escape, outside, Discard); tests/toolbar.rs close tests; tests/parity_03/04; smoke scripted close; button order Discard then Keep open matches GPUI prompt (Escape/outside dismiss to Keep open is a custom-modal convention) |
+| A10 | done | done (source + spec test) — tests/parity_gaps_board.rs::a10_spec_has_no_global_key_hook_or_setup; no App::menu/tray/deep-link/multi-window calls in src; board-scoped keys tests/keyboard.rs; native macOS platform menu is framework-supplied and unverified |
+| B1 | done | done — tests/guide.rs::fresh_temp_keymap_shows_four_step_guide_hint_and_board; tests/parity_04_replace_keyboard.rs::guide_shows_four_steps_and_dismiss_leaves_the_keymap; scene `guide` |
+| B2 | done | done — tests/guide.rs::dismiss_hides_guide_writes_flag_and_leaves_keymap_alone; tests/guide.rs::guide_flag_write_failure_reports_and_keeps_guide (EISDIR, deterministic for any uid) |
+| B3 | done | done — tests/guide.rs::second_launch_stays_quiet_without_guide; tests/guide.rs::welcome_has_no_guide_and_flag_path_needs_a_file_name |
+| C1 | done | done — tests/parity_04_replace_keyboard.rs::a_missing_sibling_uses_the_bundled_layout_without_confirming_it; sibling layout used by every temp Adv360 test |
+| C2 | done | done — tests/parity_04_replace_keyboard.rs::a_missing_sibling_uses_the_bundled_layout_without_confirming_it (both exact strings) |
+| C3 | done | done — tests/parity_03_welcome_board.rs::a_length_mismatch_names_each_wrong_layer; tests/parity_gaps_state.rs::k2_* statuses |
+| C4 | done | done — tests/board.rs::unaligned_small_keymap_draws_layout_legends; tests/parity_gaps_board.rs::c4_unaligned_blank_legend_reads_unbound |
+| C5 | done | done — tests/parity_gaps_board.rs::c5_keycaps_use_absolute_layout_from_rotated_centers; tests/board.rs::zoom_scales_keycaps_and_clamps |
+| C6 | done | done — tests/parity_gaps_board.rs::c6_selected_key_paints_chosen_fill_accent_border_ink_radius_and_centering; scripted smoke fills |
+| C7 | done | done — tests/board.rs::clicking_keycaps_selects_commits_and_reports_unbound_layer; tests/keyboard.rs click/typing; tests/parity_gaps_board.rs::c7_click_clears_mods_and_rejected_click_refocuses_binding |
+| C8 | done | done — tests/board.rs (76 buttons, Base/Fn/Kp/Red labels, Shift Q); tests/parity_02_layers_errors.rs::keycaps_name_the_layer_key_and_binding; smoke scene board |
+| C9 | done | done — tests/board.rs::board_scrolls_when_content_overflows; tests/parity_gaps_board.rs::c10_board_inner_size_follows_zoom |
+| C10 | done | done — tests/parity_gaps_board.rs::c10_board_inner_size_follows_zoom; tests/board.rs::zoom_scales_keycaps_and_clamps |
+| C11 | done | done — tests/keyboard.rs::keyboard_moves_select_bindings_without_writing_or_focusing_binding; tests/parity_gaps_board.rs::c11_skips_missing_bindings_and_clamps_at_last |
+| C12 | done | done (headless) — tests/parity_gaps_board.rs::c12_pointer_cursor_on_keycaps_and_layer_tabs_buttons_no_custom_hover (runtime cursor state + no hover fill); actual pointer pixel rendering is visual-only |
+| C13 | done | done (absence) — no drop/drag handlers in src or tests (grep audit) |
+| D1 | done | done — tests/finder.rs::finder_renders_search_binding_hint_and_no_note; tests/ime_fields.rs::five_text_inputs_placeholders_widths_and_roles (w 280, placeholder) |
+| D2 | done | done — tests/finder.rs::search_updates_picks_live_and_empty_query_shows_featured; tests/ime_fields.rs::ime_preedit_search_updates_picks_live_then_commits; state.rs search_matches cache (shown_query/matches) + live_text=TextEdit::display() over preedit; cached_matches snapshot for Enter/pick |
+| D3 | done | done — core catalog tests unchanged; tests/finder.rs oracle comparisons (empty/featured, AND, cap 8) |
+| D4 | done | done — tests/finder.rs::click_pick_splices_binding_and_needs_a_selected_key; tests/parity_gaps_board.rs::tooltips (pick-0 help = detail); tests/parity_03 mouse/battery |
+| D5 | done | done — tests/finder.rs::search_enter_applies_top_match_and_no_match_reports; tests/parity_01_editing.rs::search_enter_undo_redo_and_save_round_trip_the_bytes |
+| D6 | done | done — tests/finder.rs + tests/parity_04 guide test (exact HINT label) |
+| D7 | done | done — tests/finder.rs; tests/ime_fields.rs::five_text_inputs_placeholders_widths_and_roles (w 360, placeholder); tests/keyboard.rs click/select-all |
+| D8 | done | done — tests/finder.rs::binding_note_tracks_the_field_without_committing; tests/parity_03 mouse button; scene finder binding-name Equals |
+| D9 | done | done — all commit sites tested: save/reject (parity_01/02), click/keyboard (keyboard/parity_04), layer (parity_01/toolbar), style (modifiers), clear/rename/pick (parity_gaps_state d9, layers), replace (replace/parity_04); apply_fill's commit prelude runs on an empty layer where selected is None (no-op, state-verified) |
+| D10 | done | done (headless) — tests/keyboard.rs (field isolation, own undo, arrows, select-all, rejected-refocus caret); tests/parity_04 keyboard test; tests/ime_fields.rs five-fields own undo/caret/clipboard; binding no longer selects all on refocus/Tab (GPUI parity) |
+| D11 | done | done — statuses asserted in tests/board.rs, finder.rs, layers.rs, parity_01/02/03/04 |
+| E1 | done | done — tests/modifiers.rs (8 buttons, labels toggle, no keymap change) |
+| E2 | done | done — tests/modifiers.rs full style flow; tests/parity_02_layers_errors.rs::modifier_row_writes_one_binding_and_undoes_it |
+| E3 | done | done — tests/modifiers.rs kept outcomes; tests/parity_02 same exact messages |
+| E4 | done | done — core modifiers tests unchanged |
+| F1 | done | done — tests/layers.rs::stock_layer_actions_show_rename_and_clear_buttons; tests/ime_fields.rs (w 160 + placeholder Layer name) |
+| F2 | done | done — core layers tests unchanged (verbatim quirky message); tests/layers.rs::invalid_rename_is_rejected_without_changing_bytes_or_history |
+| F3 | done | done — tests/layers.rs::empty_layer_shows_fill_buttons_for_other_non_empty_layers; fill/undo test; parity_02 |
+| F4 | done | done — tests/layers.rs::clear_to_transparent_and_none_update_selected_field_and_undo; parity_02 |
+| F5 | done | done — tests/layers.rs::fill_from_base_fills_empty_reserved_layer_and_undoes; parity_02; core warning strings |
+| F6 | done | done — tests/toolbar.rs::clicking_layer_tab_with_rejected_pending_binding_keeps_layer_and_selection; tests/parity_01 undo_keeps; tests/parity_gaps_more.rs::f6_layer_switch_clears_modifiers_and_preview |
+| G1 | done | done — tests/quick.rs::stock_quick_controls_labels_roles_and_hidden_preview + oracle tests; tests/parity_03 colemak test |
+| G2 | done | done — tests/quick.rs::function_row_is_hidden_without_fn_bindings; tests/parity_03::function_row_is_hidden_without_fn_bindings; core quick tests |
+| G3 | done | done — tests/quick.rs transparent oracle/apply; tests/parity_03 transparent apply |
+| G4 | done | done — tests/quick.rs preview/cancel/apply/statuses; tests/parity_03; smoke scene `quick` (bounded preview-rows ≤180, board stays visible/focused, warnings empty) |
+| G5 | done | done — core quick labels tests unchanged; tests/quick.rs + parity_03 row labels |
+| G6 | done | done — core quick stale-from guard unchanged; tests/parity_gaps_more.rs::g6_h6_stale_quick_preview_apply_reports_error_and_keeps_panel; one-history-step tests |
+| H1 | done | done — tests/replace.rs; tests/ime_fields.rs (replace-path w 360 + placeholder); tests/parity_04 Enter/button preview |
+| H2 | done | done — tests/replace.rs stock diff/apply; tests/parity_04 replace_stock; smoke scene replace source label |
+| H3 | done | done — tests/replace.rs::reload_from_disk_previews_reverting_and_applies; smoke scene replace source |
+| H4 | done | done — tests/replace.rs::invalid_candidates_leave_the_window_alone; tests/parity_04 replace_stock_and_invalid |
+| H5 | done | done — tests/replace.rs 40-row cap/bounded scroll; tests/parity_04 replace_from_file rows/count; scroll axes/clip asserted |
+| H6 | done | done — tests/replace.rs apply/cancel; tests/parity_04 apply/undo/clamp; tests/parity_gaps_more.rs::h6_replace_apply_clears_quick_preview_mods_and_clamps + g6 stale preview keeps panel |
+| H7 | done | done — core replace tests unchanged |
+| I1 | done | done — tests/toolbar.rs undo/redo buttons; tests/parity_01/02 |
+| I2 | done | done — tests/keyboard.rs::board_undo_and_redo_chords_restore_bytes_without_writing + macos_cmd_logo test; tests/parity_04 keyboard test; field isolation |
+| I3 | done | done — toolbar/parity_01/04 statuses and refresh; tests/parity_gaps_more.rs::i3_undo_drops_pending_replacement_and_clamps_layer_on_redo; tests/parity_gaps_state.rs Undo failed via seeded snapshot (Redo failed branch not constructible through public EditHistory API) |
+| I4 | done | done — core history tests unchanged |
+| I5 | done | done — tests/toolbar.rs::save_button_writes_and_undo_after_save_leaves_disk_alone; tests/parity_01 selecting/searching/undo_after_save |
+| I6 | done | done — core keymap write tests unchanged (atomic/checked write, symlink/permissions/stale) |
+| I7 | done | done — tests/close.rs dirty checks incl. uncommitted field; tests/parity_04 close modal; tests/parity_gaps_more.rs::f9_clean_close_when_uncommitted_field_equals_stored_binding |
+| I8 | done | done — tests/parity_02 failed/stale save; tests/parity_gaps_more.rs::i8_save_failure_dirty_suffix_and_no_selection_prefix (exact doubled punctuation matches GPUI's message template + report suffix) |
+| J1 | done | done (headless) / blocked (real OS IME) — tests/ime_fields.rs (all five single-line inputs: placeholders/widths/roles, typing, caret, select-all, own undo/redo, copy/cut/paste); tests/keyboard.rs & parity tests for field isolation. Real NSTextInputClient/IMM32/Wayland text-input-v3, dead keys, candidate UI and native clipboard need a real keyboard/OS |
+| J2 | done | done — tests/keyboard.rs::initial_focus_on_editor_open_is_board; tests/board.rs::board_is_the_initial_focus_target; tests/shell.rs welcome focus; smoke scene focus (welcome keymap-path, board/finder/close-keep) |
+| J3 | done | done — tests/keyboard.rs click/select-all, rejected refocus, pick/undo focus retention; tests/finder.rs programmatic select-all; tests/parity_gaps_state d9 rejected click |
+| J4 | done | done — tests/keyboard.rs::fields_keep_focus_caret_and_own_undo_from_board_shortcuts; tests/parity_04 keyboard; tests/ime_fields.rs five fields |
+| J5 | done | done — welcome/finder/replace Enter tests; tests/ime_fields.rs::enter_in_binding_and_layer_name_edits_the_line_only |
+| J6 | done | done — tests/keyboard.rs::tab_reaches_controls_and_skips_keycaps_and_layer_tabs; board one tab stop; layer tabs click-only (role button deviation from role-less GPUI div, pinned by smoke) |
+| J7 | done | done — keys/status/layers/guide/hint/binding-note/preview rows/inputs roles+labels asserted across board/toolbar/guide/finder/quick/replace tests + scenes; final a11y scene-tree audit |
+| J8 | done | done (headless) — tests/keyboard.rs::board_has_no_app_clipboard_commands_and_paste_edits_only_the_field; tests/ime_fields.rs copy/cut request + paste across all five fields; native OS clipboard unverified |
+| J9 | done | done (headless) — tests/parity_gaps_board.rs::c12_* (Cursor::Pointer on keys/layers/buttons, no hover on keys/layers, button hover fill); pixel hover rendering not observable headless |
+| J10 | done | done — tests/replace.rs help strings; tests/parity_gaps_board.rs tooltips test asserts all 7 help strings (pick detail, Replace x3, Undo, Redo, Close) |
+| J11 | done | done (headless) / blocked (real OS IME) — state.rs live_text=TextEdit::display() splices preedit; search cache; binding note; tests/ime_fields.rs Preedit/Commit/Select/cancel + Enter-mid-composition + live picks before commit. Real OS IME composition/candidate/escape ordering needs a real keyboard/OS (macOS/Windows unverified) |
+| K1 | done | done — only `.keyloom-guide` flag persisted; tests/guide.rs flag tests; no settings/state writes in src |
+| K2 | done | done — tests/parity_gaps_state.rs (open parse error, layout parse error, clear/fill error, Undo failed, guide flag no-filename) + existing status tests (open/layout/replace/rename/reject/save/stale/guide failure) across suite |
+| K3 | done | done — empty states across board/finder/quick/replace/layers/guide tests and scenes; note: empty search shows featured picks and no-match hides picks (matches GPUI/catalog, correcting the audit's K3 wording) |
+| K4 | done | done — shell.rs AppSpec single window + on_close_request only; tests/close.rs + parity_03/04 |
+| K5 | blocked | blocked — deferred to S13 cutover (CLI dispatch seam intentionally stays GPUI in this PR; final cutover/merge is Will's) |
+| K6 | done | done — core cli tests unchanged (14 passed) |
+| K7 | done | done — render goldens unchanged (1 passed) |
+| K8 | done | done (core unchanged) — build.rs/version checks unchanged; keyloom-rune is an internal pre-cutover binary whose `--version` prints its Cargo 0.1.0; S13 must adopt build.rs version output |
+| K9 | done | done — skill tests unchanged (2 passed) |
+| K10 | done | done — firmware_scenarios example test unchanged (1 passed) |
+| K11 | done | done — fuzz target/mutants workflows unchanged |
+| K12 | done | done — 23 GPUI editor tests + changed_ends ported name-for-name in tests/parity_01..04 (24 tests); 149 Rune tests total incl. ime_fields, parity_gaps_*, smoke; custom close modal replaces GPUI native prompt |
+| K13 | blocked | blocked — Rune headless smoke script+tests done (script/rune_smoke.sh, script/rune_smoke_check.py, tests/smoke.rs); CI `ci / smoke` job stays GPUI+Xvfb until S13 cutover |
+| K14 | blocked | blocked — pinned rev/allow-git/OFL-1.1/THIRD-PARTY/Cargo.lock done; removing gpui-kit/editor.rs/GUI deps/CI/docs is S13 cutover, held for Will |
+
+### Known deviations / notes recorded during verification
+
+- **Close prompt modal (A9):** custom Rune dialog (`close-prompt`) replaces
+  GPUI's native warning prompt; button order matches (`Discard` then
+  `Keep open`), the safer `Keep open` is focused initially, and Escape/outside
+  click dismiss the dialog as Keep open (GPUI's native fallback prompt stays
+  open). Background is inert and focus is trapped.
+- **Layer tab role (A7/J6):** tabs are click-only and not Tab stops like GPUI,
+  but Rune's `on_press` promotes their accessible role to `button` (GPUI used
+  a role-less div with an aria label).
+- **Toolbar/status layout (A5/A6):** the toolbar wraps and the status text
+  takes the remaining width with wrapping so long sentences/errors never
+  overflow the 1240px window; visual-only difference from GPUI's fixed row.
+- **Quick/replace preview lists:** rows live in a bounded 180pt vertical scroll
+  viewport so the board and finder stay visible and the board keeps focus.
+- **Button/input metrics:** button height (27.5pt) and text-input heights are
+  approximations of GPUI medium controls; widths, labels, placeholders and
+  colors match. `INPUT` is 14px like GPUI's medium input.
+- **Save failure message (I8):** a stale/read-only save keeps GPUI's exact
+  template (`{place}Save failed: {error}. The file was not written.`), so an
+  error string that already ends in a period yields `..` followed by the dirty
+  suffix — identical to GPUI's formatting.
+- **`Redo failed:` branch (I3):** implemented in state.rs; unreachable via the
+  public `EditHistory` API because only parseable snapshots enter the redo
+  stack (`Undo failed:` is tested with a seeded bad snapshot).
+- **`keyloom-rune --version` (K8):** prints the internal crate version
+  (`keyloom-rune 0.1.0`), not the git-derived `keyloom` version; S13 must
+  adopt `build.rs`'s `KEYLOOM_VERSION` contract when the binary takes over.

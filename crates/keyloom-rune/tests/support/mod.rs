@@ -7,7 +7,9 @@
 
 #![allow(dead_code)]
 
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use keyloom_rune::shell::{self, SIZE};
@@ -21,17 +23,84 @@ pub const STOCK_SOURCE: &str = "fixtures/adv360/stock.keymap";
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
+/// Best-effort recursive cleanup: clear read-only bits, then remove.
+fn remove_dir_all_best_effort(path: &Path) {
+    fn clear_readonly(path: &Path) {
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return;
+        };
+        if meta.file_type().is_symlink() {
+            return;
+        }
+        if meta.is_dir() {
+            let entries = std::fs::read_dir(path).ok().into_iter().flatten();
+            for entry in entries.flatten() {
+                clear_readonly(&entry.path());
+            }
+        }
+        if meta.permissions().readonly() {
+            let mut perms = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+    }
+    clear_readonly(path);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[derive(Debug)]
+struct TempDirInner {
+    path: PathBuf,
+}
+
+impl Drop for TempDirInner {
+    fn drop(&mut self) {
+        remove_dir_all_best_effort(&self.path);
+    }
+}
+
+/// Panic-safe RAII handle to a unique temp directory under the system temp
+/// dir, never a user file. Clones share ownership; the last drop removes it.
+#[derive(Clone, Debug)]
+pub struct TempDir(Arc<TempDirInner>);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("keyloom-rune-{name}-{}-{id}", std::process::id()));
+        remove_dir_all_best_effort(&path);
+        std::fs::create_dir_all(&path).expect("temp dir");
+        Self(Arc::new(TempDirInner { path }))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0.path
+    }
+}
+
+impl Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0.path
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0.path
+    }
+}
+
 /// A unique temp directory under the system temp dir, never a user file.
-pub fn temp_dir(name: &str) -> PathBuf {
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("keyloom-rune-{name}-{}-{id}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    dir
+pub fn temp_dir(name: &str) -> TempDir {
+    TempDir::new(name)
 }
 
 /// A temp Adv360 keymap with its sibling `info.json`.
-pub fn temp_adv360(name: &str) -> (PathBuf, PathBuf, String) {
+pub fn temp_adv360(name: &str) -> (TempDir, PathBuf, String) {
     let dir = temp_dir(name);
     let path = dir.join("adv360.keymap");
     let original = STOCK.to_owned();
@@ -54,7 +123,7 @@ pub fn runtime_for_path(path: &Path) -> Runtime<Keyloom> {
 }
 
 /// Temp Adv360 keymap plus a runtime opened on it and its first frame rendered.
-pub fn open_temp(name: &str) -> (PathBuf, PathBuf, String, Runtime<Keyloom>) {
+pub fn open_temp(name: &str) -> (TempDir, PathBuf, String, Runtime<Keyloom>) {
     let (dir, path, original) = temp_adv360(name);
     let rt = runtime_for_path(&path);
     (dir, path, original, rt)
@@ -68,12 +137,13 @@ pub fn welcome_runtime() -> Runtime<Keyloom> {
 }
 
 /// Headless runtime seeded with an in-memory editor over `source`.
-pub fn runtime_for_source(name: &str, source: &str) -> Runtime<Keyloom> {
+pub fn runtime_for_source(name: &str, source: &str) -> (TempDir, Runtime<Keyloom>) {
     let dir = temp_dir(name);
     let path = dir.join("adv360.keymap");
     std::fs::write(&path, source).expect("keymap");
     std::fs::write(dir.join("info.json"), INFO).expect("layout");
-    runtime_for_path(&path)
+    let rt = runtime_for_path(&path);
+    (dir, rt)
 }
 
 pub fn ed(rt: &Runtime<Keyloom>) -> &EditorState {

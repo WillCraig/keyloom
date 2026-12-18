@@ -10,7 +10,7 @@ use support::*;
 
 #[test]
 fn stock_keymap_draws_76_keycaps_as_buttons() {
-    let rt = runtime_for_source("board-stock", STOCK);
+    let (_dir, rt) = runtime_for_source("board-stock", STOCK);
     for index in 0..76 {
         let key = format!("key-{index}");
         assert_eq!(role(&rt, &key), "button", "{key}");
@@ -30,7 +30,7 @@ fn stock_keymap_draws_76_keycaps_as_buttons() {
 
 #[test]
 fn clicking_keycaps_selects_commits_and_reports_unbound_layer() {
-    let mut rt = runtime_for_source("board-click", STOCK);
+    let (_dir, mut rt) = runtime_for_source("board-click", STOCK);
     let stored = ed(&rt)
         .keymap
         .binding(0, 12)
@@ -60,7 +60,7 @@ fn clicking_keycaps_selects_commits_and_reports_unbound_layer() {
 
 #[test]
 fn layer_switches_change_keycap_names_and_unbound_keys() {
-    let mut rt = runtime_for_source("board-layers", STOCK);
+    let (_dir, mut rt) = runtime_for_source("board-layers", STOCK);
     rt.update(|s, _| {
         s.ed_mut().select_layer(2);
     });
@@ -97,7 +97,7 @@ fn layer_switches_change_keycap_names_and_unbound_keys() {
 
 #[test]
 fn shift_q_spoken_name_is_preserved_after_modifier_edit() {
-    let mut rt = runtime_for_source("board-shift", STOCK);
+    let (_dir, mut rt) = runtime_for_source("board-shift", STOCK);
     let modifier = rt
         .state
         .ed()
@@ -154,7 +154,7 @@ fn unaligned_small_keymap_draws_layout_legends() {
 
 #[test]
 fn zoom_scales_keycaps_and_clamps() {
-    let mut rt = runtime_for_source("board-zoom", STOCK);
+    let (_dir, mut rt) = runtime_for_source("board-zoom", STOCK);
     let base = rect(&rt, "key-0");
     let key_w = ed(&rt).layout.keys()[0].w;
 

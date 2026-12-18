@@ -185,18 +185,10 @@ def check_viewport(tree: dict, where: str) -> None:
     )
 
 
-def check_warnings(tree: dict, where: str, allow_overflow: bool = False) -> None:
+def check_warnings(tree: dict, where: str) -> None:
     warnings = tree.get("warnings")
     require(isinstance(warnings, list), f"{where}: warnings {warnings!r} is not a list")
-    if allow_overflow:
-        # Observed current-build gap: the replace scene's preview panel makes
-        # the toolbar status overflow its parent. Allow only that layout warning.
-        require(
-            all(isinstance(w, str) and w.startswith("overflow:") for w in warnings),
-            f"{where}: unexpected warnings {warnings!r}",
-        )
-    else:
-        require(warnings == [], f"{where}: warnings {warnings!r}, expected []")
+    require(warnings == [], f"{where}: warnings {warnings!r}, expected []")
 
 
 def expect_element(
@@ -249,7 +241,7 @@ def check_scene(scene: str, directory: Path) -> None:
     stats = check_png(png_path, f"{scene}.png", min_non_bg)
     tree, by_key, focused = load_tree(json_path)
     check_viewport(tree, where)
-    check_warnings(tree, where, allow_overflow=(scene == "replace"))
+    check_warnings(tree, where)
 
     if scene == "welcome":
         expect_element(by_key, "keymap-path", where, role="textbox", label="Keymap path", focused=True)
@@ -284,8 +276,8 @@ def check_scene(scene: str, directory: Path) -> None:
         changes = [key for key in by_key if key.startswith("preview-change-")]
         require(len(changes) > 0, f"{where}: no preview-change-* row")
         expect_element(by_key, "preview-apply", where, role="button", label="Apply")
-        # Current build gap: the tall quick-preview panel clips the board to 0 pt
-        # tall, so the scene has no focused element. Do not assert focus here.
+        require("preview-rows" in by_key, f"{where}: missing preview-rows")
+        require(focused == ["board"], f"{where}: focused {focused!r}")
     elif scene == "replace":
         require("replace-preview" in by_key, f"{where}: missing replace-preview")
         source = expect_element(by_key, "replace-source", where, role="text")

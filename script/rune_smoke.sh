@@ -16,8 +16,15 @@ for path in "$fixture" "$info" "$check"; do
   fi
 done
 
+# Build when the binary is missing or older than any keyloom-rune source/manifest.
+needs_build=0
 if [[ ! -x "$bin" ]]; then
-  echo "rune-smoke: building keyloom-rune (missing $bin)"
+  needs_build=1
+elif [[ -z "${KEYLOOM_RUNE_BIN:-}" ]] && { [[ "$root/crates/keyloom-rune/Cargo.toml" -nt "$bin" ]] || [[ -n "$(find "$root/crates/keyloom-rune/src" -name '*.rs' -newer "$bin" -print -quit)" ]]; }; then
+  needs_build=1
+fi
+if [[ "$needs_build" == "1" ]]; then
+  echo "rune-smoke: building keyloom-rune ($bin)"
   (cd "$root" && CARGO_BUILD_JOBS=4 cargo build -p keyloom-rune)
 fi
 if [[ ! -x "$bin" ]]; then
@@ -25,13 +32,26 @@ if [[ ! -x "$bin" ]]; then
   exit 1
 fi
 
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    python3 - "$1" <<'PY'
+import hashlib, sys
+print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())
+PY
+  fi
+}
+
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/keyloom-rune-smoke.XXXXXX")"
 cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
 
-sha_before="$(sha256sum "$fixture" | awk '{print $1}')"
+sha_before="$(sha256_of "$fixture")"
 mkdir -p "$tmp/kit"
 cp "$fixture" "$tmp/kit/stock.keymap"
 cp "$info" "$tmp/kit/info.json"
@@ -109,7 +129,7 @@ if ! python3 "$check" --script-check "$tmp" --fixture "$fixture"; then
   exit 1
 fi
 
-sha_after="$(sha256sum "$fixture" | awk '{print $1}')"
+sha_after="$(sha256_of "$fixture")"
 if [[ "$sha_before" != "$sha_after" ]]; then
   echo "rune-smoke: FAIL fixture changed during smoke: $sha_before -> $sha_after" >&2
   exit 1

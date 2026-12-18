@@ -17,8 +17,3 @@ pub fn apply(tx: &mut Tx, target: Option<&'static str>) {
         tx.focus(key, false);
     }
 }
-
-/// Focus a known key (no-op for `None`).
-pub fn focus_key(tx: &mut Tx, key: &str) {
-    tx.focus(key, false);
-}

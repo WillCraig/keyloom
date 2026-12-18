@@ -1,7 +1,7 @@
 //! Quick layout actions and the preview panel (S7).
 
 use keyloom_keymap::LetterLayout;
-use rune::{El, Tx, col, row};
+use rune::{El, ScrollSpec, Tx, col, row};
 
 use crate::state::Keyloom;
 use crate::theme::{self, Palette};
@@ -65,27 +65,38 @@ pub fn preview_panel(s: &Keyloom, p: &Palette) -> Option<El> {
                 s.ed_mut().apply_preview();
             },
         ));
-    let mut rows = col()
-        .key("quick-preview")
+    // Keep the preview list bounded like the replace panel so the board and
+    // finder stay on screen (and the board keeps focus) when a whole-layout
+    // preview has dozens of rows.
+    let mut list = col()
+        .key("preview-rows")
         .w_full()
         .gap(4.0)
-        .px(16.0)
-        .py(8.0)
-        .fill(p.bar)
-        .child(actions);
+        .max_h(180.0)
+        .scroll(ScrollSpec::default());
     for edit in &preview.changes {
-        rows = rows.child(theme::row_label(
+        list = list.child(theme::row_label(
             format!("preview-change-{}", edit.index),
             edit.label(),
             p,
         ));
     }
     for edit in &preview.unchanged {
-        rows = rows.child(theme::row_label(
+        list = list.child(theme::row_label(
             format!("preview-keep-{}", edit.index),
             edit.label(),
             p,
         ));
     }
-    Some(rows)
+    Some(
+        col()
+            .key("quick-preview")
+            .w_full()
+            .gap(4.0)
+            .px(16.0)
+            .py(8.0)
+            .fill(p.bar)
+            .child(actions)
+            .child(list),
+    )
 }

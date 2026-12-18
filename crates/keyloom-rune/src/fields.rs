@@ -40,9 +40,11 @@ pub fn hint(p: &Palette) -> El {
 /// Editing the field does not commit; commits happen on state actions (D9).
 #[must_use]
 pub fn binding_row(s: &Keyloom, p: &Palette) -> El {
+    // No `select_all_on_focus`: GPUI selects all only when a key is chosen
+    // (`state.select_key` sets the selection explicitly), and leaves the caret
+    // where it was when a rejected commit refocuses Binding or Tab enters it.
     let field = input(&s.ed().binding, "binding", "Binding", "Binding", 360.0, p)
-        .on_edit(|s: &mut Keyloom| &mut s.ed_mut().binding)
-        .select_all_on_focus(true);
+        .on_edit(|s: &mut Keyloom| &mut s.ed_mut().binding);
     let mut row = row()
         .gap(12.0)
         .items_center()

@@ -136,31 +136,25 @@ fn rejected_move_keeps_selection_and_refocuses_binding() {
     assert_eq!(field_value(&rt, "binding"), "nope;");
     assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
 
-    // With Binding focused, the field consumes the arrow keys: the board
-    // selection and keymap stay put while the caret moves in the text.
-    let (anchor, focus) = (ed(&rt).binding.anchor, ed(&rt).binding.focus);
+    // Refocusing after a rejected commit does not select all: GPUI only calls
+    // focus, so the caret stays where the user left it (end of "nope;"). The
+    // field then consumes arrows: board selection and keymap stay put while
+    // Right is a no-op at the end and Left steps back one byte.
+    assert_eq!(
+        (ed(&rt).binding.anchor, ed(&rt).binding.focus),
+        (5, 5),
+        "caret stays at the end of nope; after refocus"
+    );
     press(&mut rt, Key::Right);
     assert_eq!(ed(&rt).selected, Some(0));
     assert_eq!(field_value(&rt, "binding"), "nope;");
     assert_eq!(ed(&rt).keymap.binding(0, 0), Some("&kp EQUAL"));
     assert_eq!(focused_key(&rt).as_deref(), Some("binding"));
     let after_right = (ed(&rt).binding.anchor, ed(&rt).binding.focus);
-    assert_ne!(
-        after_right,
-        (anchor, focus),
-        "Right moved the field selection/caret from {anchor}/{focus}"
-    );
+    assert_eq!(after_right, (5, 5), "Right is a no-op at the end");
     press(&mut rt, Key::Left);
     let after_left = (ed(&rt).binding.anchor, ed(&rt).binding.focus);
-    assert_ne!(
-        after_left, after_right,
-        "Left moves the caret: {after_right:?} -> {after_left:?}"
-    );
-    assert_ne!(
-        after_left,
-        (anchor, focus),
-        "caret moved from {anchor}/{focus}"
-    );
+    assert_eq!(after_left, (4, 4), "Left moves the caret one byte back");
     assert_eq!(ed(&rt).selected, Some(0));
     assert_eq!(field_value(&rt, "binding"), "nope;");
     assert_eq!(ed(&rt).keymap.binding(0, 0), Some("&kp EQUAL"));
@@ -246,6 +240,7 @@ fn fields_keep_focus_caret_and_own_undo_from_board_shortcuts() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn board_undo_and_redo_chords_restore_bytes_without_writing() {
     let (_dir, path, original, mut rt) = open_temp("keyboard-undo-redo");
     click(&mut rt, "key-0");

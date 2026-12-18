@@ -77,7 +77,9 @@ pub fn close_prompt(s: &Keyloom, p: &Palette) -> Option<El> {
                 .font(SMALL)
                 .color(p.ink_muted),
         )
-        .child(row().gap(8.0).child(keep).child(discard));
+        // Same button order as GPUI's native prompt (["Discard", "Keep open"]),
+        // with the safe answer focused first so Enter keeps the window open.
+        .child(row().gap(8.0).child(discard).child(keep));
     Some(
         el().key("close-scrim")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

@@ -74,10 +74,10 @@ pub fn toolbar(s: &Keyloom, p: &Palette) -> El {
         theme::button("close", "Close", p)
             .help("Close this window. A difference from disk asks first.")
             .on_press(|s: &mut Keyloom, tx: &mut Tx| {
-                if let Some(ed) = s.editor.as_mut() {
-                    if ed.request_close() {
-                        tx.close_window();
-                    }
+                if let Some(ed) = s.editor.as_mut()
+                    && ed.request_close()
+                {
+                    tx.close_window();
                 }
             }),
     )

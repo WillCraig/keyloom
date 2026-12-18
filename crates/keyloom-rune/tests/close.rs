@@ -19,7 +19,7 @@ fn make_dirty(rt: &mut rune::Runtime<keyloom_rune::state::Keyloom>) {
 fn open_dirty_prompt(
     name: &str,
 ) -> (
-    std::path::PathBuf,
+    TempDir,
     std::path::PathBuf,
     String,
     rune::Runtime<keyloom_rune::state::Keyloom>,
@@ -67,6 +67,10 @@ fn dirty_close_defers_and_shows_prompt_centred_and_inert_background() {
     assert_eq!(label(&rt, "close-keep"), "Keep open");
     assert_eq!(role(&rt, "close-discard"), "button");
     assert_eq!(label(&rt, "close-discard"), "Discard");
+    assert!(
+        rect(&rt, "close-discard")[0] < rect(&rt, "close-keep")[0],
+        "Discard sits left of Keep open, matching GPUI's prompt order"
+    );
     assert_eq!(focused_key(&rt).as_deref(), Some("close-keep"));
     assert!(el(&rt, "board").inert);
 
@@ -168,6 +172,6 @@ fn click_outside_dismisses_prompt_without_closing_window() {
     assert_eq!(rt.shell_request, None);
     assert!(!el(&rt, "board").inert);
     assert_eq!(ed(&rt).selected, Some(0));
-    assert!(ed(&rt).keymap.source() != original);
+    assert_ne!(ed(&rt).keymap.source(), original);
     assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
 }

@@ -68,10 +68,8 @@ fn stock_diff_previews_cancels_applies_and_undoes_in_two_steps() {
     assert_eq!(preview.preview, oracle);
     assert_eq!(
         label(&rt, "replace-source"),
-        format!(
-            "From: the bundled V3.0 stock keymap (fixtures/adv360/stock.keymap \
-             in the repo, not the firmware on the keyboard)"
-        )
+        "From: the bundled V3.0 stock keymap (fixtures/adv360/stock.keymap \
+         in the repo, not the firmware on the keyboard)"
     );
     assert_eq!(
         label(&rt, "replace-dest"),

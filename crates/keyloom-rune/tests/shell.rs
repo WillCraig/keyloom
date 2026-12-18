@@ -33,7 +33,7 @@ fn welcome_empty_enter_and_bad_path_report_in_status() {
     let failed = label(&rt, "status");
     assert_ne!(failed, "Open a keymap.");
     assert_ne!(failed, "Type a keymap path.");
-    assert!(!failed.is_empty());
+    assert_ne!(failed.len(), 0);
     assert!(!visible(&rt, "key-0"));
     assert_eq!(rt.state.screen, Screen::Welcome);
 }

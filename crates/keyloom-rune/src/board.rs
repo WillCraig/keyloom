@@ -35,7 +35,7 @@ pub fn board(s: &Keyloom, p: &Palette) -> El {
                 .preserve_focus_on_press(true)
                 .absolute(left, top)
                 .size(width, height)
-                .radius(8.0)
+                .radius(theme::RADIUS)
                 .fill(if chosen { p.key_chosen } else { p.key })
                 .border(1.0, if chosen { p.accent } else { p.key_edge })
                 .center()

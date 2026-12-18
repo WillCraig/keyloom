@@ -305,6 +305,7 @@ fn cli_lists_scenes() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn scene_snapshots_and_trees_cover_every_screen() {
     let dir = TempDir::new("scenes");
     for scene in SCENES {
@@ -334,21 +335,10 @@ fn scene_snapshots_and_trees_cover_every_screen() {
         assert_viewport(&tree);
         assert_eq!(tree["scale"].as_f64(), Some(1.0), "{scene} scale");
         let scene_warnings = warnings(&tree);
-        if scene == "replace" {
-            // Current-build gap: the replace preview makes the toolbar status
-            // overflow its parent. Allow only that known layout warning here.
-            assert!(
-                scene_warnings
-                    .iter()
-                    .all(|warning| warning.starts_with("overflow:")),
-                "replace unexpected warnings: {scene_warnings:?}"
-            );
-        } else {
-            assert!(
-                scene_warnings.is_empty(),
-                "{scene} warnings: {scene_warnings:?}"
-            );
-        }
+        assert!(
+            scene_warnings.is_empty(),
+            "{scene} warnings: {scene_warnings:?}"
+        );
         let by = elements_by_key(&tree);
 
         match scene {
@@ -470,9 +460,30 @@ fn scene_snapshots_and_trees_cover_every_screen() {
                     None,
                     None,
                 );
-                // Current-build gap: the tall quick-preview panel clips the board
-                // to 0 pt tall, so this scene has no focused element. Focus is not
-                // asserted here (board/finder/close-prompt cover scene focus).
+                assert!(
+                    by.contains_key("preview-rows"),
+                    "quick missing bounded preview-rows"
+                );
+                let preview_rows = by
+                    .get("preview-rows")
+                    .and_then(|el| el.get("rect"))
+                    .and_then(|rect| rect.as_array())
+                    .unwrap_or_else(|| panic!("preview-rows rect missing"));
+                let height = preview_rows[3].as_f64().unwrap_or(0.0);
+                assert!(
+                    height > 0.0 && height <= 181.0,
+                    "preview-rows height {height}"
+                );
+                let board = by
+                    .get("board")
+                    .and_then(|el| el.get("rect"))
+                    .and_then(|rect| rect.as_array())
+                    .unwrap_or_else(|| panic!("quick missing board rect"));
+                assert!(
+                    board[3].as_f64().unwrap_or(0.0) > 0.0,
+                    "quick board should stay visible: {board:?}"
+                );
+                assert_eq!(focused_keys(&tree), ["board"], "quick focus");
             }
             "replace" => {
                 assert!(
@@ -576,6 +587,7 @@ fn scene_snapshots_and_trees_cover_every_screen() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn scripted_select_edit_save_layer_undo_proves_input_and_disk() {
     let dir = TempDir::new("scripted");
     let keymap = dir.kit();
@@ -704,7 +716,7 @@ fn scripted_select_edit_save_layer_undo_proves_input_and_disk() {
         b"EQUAL",
         "fixture span at splice"
     );
-    assert_eq!(&saved[start..start + 1], b"Q", "saved span at splice");
+    assert_eq!(&saved[start..=start], b"Q", "saved span at splice");
     assert_eq!(
         &saved[start + 1..],
         &original[start + 5..],
@@ -715,6 +727,7 @@ fn scripted_select_edit_save_layer_undo_proves_input_and_disk() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn close_prompt_via_close_button_script() {
     let original = fs::read(fixture_keymap()).expect("read fixture");
 

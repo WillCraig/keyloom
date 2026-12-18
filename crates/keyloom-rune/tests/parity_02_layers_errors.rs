@@ -220,6 +220,7 @@ fn a_rejected_binding_names_the_key_and_leaves_the_file() {
 }
 
 #[test]
+#[allow(clippy::permissions_set_readonly_false)]
 fn a_failed_save_names_the_key_and_leaves_the_file() {
     let (dir, path, original, mut rt) = open_temp("save-fail-parity");
     let mut mode = std::fs::metadata(&path).expect("meta").permissions();

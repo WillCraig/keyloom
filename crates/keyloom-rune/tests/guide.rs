@@ -18,19 +18,6 @@ fn a11y_find<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
         .and_then(|children| children.iter().find_map(|child| a11y_find(child, key)))
 }
 
-/// Restore a temp directory's permissions before removing it, even on panic.
-struct RestoreTempDir {
-    dir: PathBuf,
-}
-
-impl Drop for RestoreTempDir {
-    fn drop(&mut self) {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o755));
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 #[test]
 fn fresh_temp_keymap_shows_four_step_guide_hint_and_board() {
     let (_dir, _path, _original, rt) = open_temp("guide-shows");
@@ -162,29 +149,17 @@ fn second_launch_stays_quiet_without_guide() {
 
 #[test]
 fn guide_flag_write_failure_reports_and_keeps_guide() {
-    use std::os::unix::fs::PermissionsExt;
-
     let (dir, path, original) = temp_adv360("guide-fail");
-    let _guard = RestoreTempDir { dir: dir.clone() };
     let flag = dir.join(".adv360.keymap.keyloom-guide");
     assert_eq!(guide_flag_path(&path), Some(flag.clone()));
     assert!(!guide_is_dismissed(&path));
-
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
-        .expect("make directory read-only");
+    // A directory at the flag path makes `std::fs::write` fail with EISDIR for
+    // any user (including root, where a 0555 parent directory is still writable).
+    std::fs::create_dir(&flag).expect("block the flag path with a directory");
 
     let mut rt = runtime_for_path(&path);
     assert!(visible(&rt, "guide"));
     click(&mut rt, "guide-dismiss");
-
-    // Root can still write into a 0555 directory; treat that as an
-    // environment limitation rather than a Keyloom failure.
-    if !ed(&rt).show_guide && flag.is_file() {
-        eprintln!(
-            "skipping guide flag failure assertions: the directory stayed writable (running as root?)"
-        );
-        return;
-    }
 
     assert!(ed(&rt).show_guide, "guide stays visible on write failure");
     assert!(visible(&rt, "guide"));
@@ -199,12 +174,11 @@ fn guide_flag_write_failure_reports_and_keeps_guide() {
         .expect("prefix");
     assert!(!detail.is_empty(), "status names the OS error: {status:?}");
     assert!(
-        detail.to_lowercase().contains("permission")
-            || detail.contains("os error")
-            || detail.to_lowercase().contains("denied"),
+        detail.to_lowercase().contains("directory") || detail.contains("os error"),
         "status names the OS error: {status:?}"
     );
-    assert!(!flag.exists(), "no flag file on failure");
+    assert!(flag.is_dir(), "the blocking directory is left in place");
+    assert!(!flag.is_file(), "no flag file on failure");
     assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
     assert_eq!(rt.state.ed().history.undo_available(), 0);
     assert!(!guide_is_dismissed(&path));
