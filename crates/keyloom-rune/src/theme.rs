@@ -1,6 +1,6 @@
 //! Keyloom's dark palette, text styles and small shared widgets.
 
-use rune::{Color, Cursor, El, TextStyle, el, text, tok::type_};
+use rune::{Color, Cursor, El, TextStyle, el, text};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -42,14 +42,8 @@ pub const SMALL: TextStyle = TextStyle::new(14.0, 400.0);
 pub const KEYCAP: TextStyle = TextStyle::new(12.0, 400.0);
 /// Title/section text in the GPUI view.
 pub const TITLE: TextStyle = TextStyle::new(14.0, 600.0);
-/// Monospace status/rows where useful (Rune's `MONO_CAPTION` is sans unless `.mono()`).
-pub const MONO: TextStyle = type_::MONO_CAPTION.mono();
 pub const INPUT: TextStyle = SMALL;
 
-pub const PX_SM: f32 = 12.0;
-pub const PX_MD: f32 = 16.0;
-pub const PY_SM: f32 = 8.0;
-pub const PY_MD: f32 = 12.0;
 pub const RADIUS: f32 = 6.0;
 
 /// A Keyloom button: keyed, role button, accessible + visible label, tab stop,

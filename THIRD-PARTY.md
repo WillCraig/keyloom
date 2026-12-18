@@ -40,7 +40,7 @@ notices:
 
 - Rune `LICENSE` — MIT, Copyright (c) 2026 Anomaly.
 - Rune `THIRD_PARTY_NOTICES.md` — Chromium Windows cursor PNGs (BSD-3-Clause,
-  `crates/rune/src/input/cursor/*.png`); Win32 FFI bindings derived from
+  `crates/rune-el/src/input/cursor/*.png`); Win32 FFI bindings derived from
   `windows-sys`/`windows-link` (MIT, `crates/rune-win32/LICENSE-MIT`, Windows
   builds); and, only when the `math` feature is enabled, KaTeX fonts
   (OFL-1.1) and RaTeX/unicode-normalization/wasmi. `math` is not in the

@@ -53,8 +53,8 @@ Scenes are deterministic in-memory states over the bundled Adv360 stock keymap
 Left Shift toggled on), `quick` (Colemak preview open), `replace` (key 0 edited
 to `&kp Q`, Reload-from-disk preview open), `guide` (first-run guide shown), and
 `close-prompt` (dirty close modal open). A scene always replaces the initial
-state, so a path argument is ignored for `--scene` runs except as the initial
-state before the scene runs.
+state, so the CLI ignores a path argument for `--scene` runs (even a
+nonexistent one); scenes run over the bundled fixture state.
 
 Snapshots are 8-bit RGBA PNGs at `points × scale` (default 1240×760 points,
 scale 2 → 2480×1520; `--scale 1` → 1240×760). `script/rune_smoke_check.py` is a
@@ -97,12 +97,14 @@ What the trees and disk prove:
 | layer1 | `Kp key 0: Equals` | `&kp Q` | `Saved` | `binding` only |
 | undone / final | `Kp key 0: Equals`, layer-1 active fill `#e2a14aff` | `&kp Q` (stale field: layer switch cleared selection) | `Undone. The file on disk is unchanged.` | `binding` only |
 
-On disk the temp copy changes from 5155 to 5151 bytes: the first base key
-(`&kp EQUAL` at byte 733) becomes `&kp Q`, and Undo does not write. The fixture
+On disk the temp copy changes from 5155 to 5151 bytes: the `EQUAL` token of
+the first base key at byte 733 (the first differing byte; `&kp EQUAL` starts at
+byte 729) becomes `Q`, and Undo does not write. The fixture
 `fixtures/adv360/stock.keymap` keeps its sha256. A second scripted test in
 `tests/smoke.rs` covers the dirty Close button modal (`close-prompt`,
-`close-keep`, `close-discard`), Escape/Keep-open dismissal, and the real
-`close-discard` latch.
+`close-keep`) and Keep-open dismissal on the real binary; the Discard latch,
+Escape, and click-outside dismissal are covered headlessly in
+`tests/close.rs`.
 
 ## Headless test harness (`tests/`)
 
@@ -135,8 +137,11 @@ Headless tests can drive a real `TextEdit` composition through
 - Live search reads the composed text (`TextEdit::display()` splices the
   preedit at the selection, mirroring GPUI's `value()` which includes marked
   text): pick-0 changes while a preedit is active, before `Commit`; Commit
-  places the text in `search.text`; Escape cancels the preedit without changing
-  the committed text.
+  places the text in `search.text`. While a preedit is active Rune swallows
+  Escape as an IME key (it does not cancel); ending the composition with an
+  empty `Ime::Preedit("", None, [])` cancels it without changing committed
+  text. GPUI's scripted Escape path instead commits marked text, so real-IME
+  Escape ordering is part of the blocked OS check.
 - The binding note follows preedit (`Left shift+Q` appears before commit), the
   keymap bytes stay untouched until commit, and Enter during a preedit does not
   submit the Welcome path field.

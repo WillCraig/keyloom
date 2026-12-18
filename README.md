@@ -8,7 +8,7 @@ Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and 
 
 ## Build
 
-Rust 1.100.1 (`rust-toolchain.toml`). On Linux, GPUI needs the libraries in `script/linux-gui-deps.sh`, including `mold`, which `.cargo/config.toml` uses as the linker. macOS keeps the system linker. A local debug build compiles dependencies at opt-level 1 and keeps line tables only. Pull-request jobs pass `--profile ci`, which leaves those dependencies unoptimized so the check stays fast. The release profile uses fat LTO, one codegen unit, and strips symbols. Panic stays unwind, because GPUI catches a markdown-parser panic instead of exiting.
+Rust 1.100.1 (`rust-toolchain.toml`). On Linux, GPUI needs the libraries in `script/linux-gui-deps.sh`, including `mold`, which `.cargo/config.toml` uses as the linker. macOS keeps the system linker. A local debug build compiles dependencies at opt-level 1 without dependency debug info; workspace crates keep line tables only. Pull-request jobs pass `--profile ci`, which leaves those dependencies unoptimized so the check stays fast. The release profile uses fat LTO, one codegen unit, and strips symbols. Panic stays unwind, because GPUI catches a markdown-parser panic instead of exiting.
 
 ```sh
 script/linux-gui-deps.sh

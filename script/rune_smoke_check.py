@@ -236,7 +236,7 @@ def check_scene(scene: str, directory: Path) -> None:
     where = scene
     png_path = directory / f"{scene}.png"
     json_path = directory / f"{scene}.json"
-    # Welcome is a sparse form on the empty canvas: observed non-bg is 3.66%.
+    # Welcome is a sparse form on the empty canvas: observed non-bg is ~3.8%.
     min_non_bg = 0.02 if scene == "welcome" else 0.05
     stats = check_png(png_path, f"{scene}.png", min_non_bg)
     tree, by_key, focused = load_tree(json_path)

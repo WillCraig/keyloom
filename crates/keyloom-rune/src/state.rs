@@ -215,6 +215,8 @@ impl EditorState {
             scale: 1.0,
         };
         editor.status = editor.opening_status();
+        // Prime the search snapshot at open, like GPUI's `sync_search`.
+        let _ = editor.search_matches();
         Ok(editor)
     }
 
@@ -255,6 +257,7 @@ impl EditorState {
             scale: 1.0,
         };
         editor.status = editor.opening_status();
+        let _ = editor.search_matches();
         editor
     }
 

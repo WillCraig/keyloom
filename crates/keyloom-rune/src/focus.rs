@@ -3,10 +3,7 @@
 use rune::Tx;
 
 pub const BOARD: &str = "board";
-pub const BINDING: &str = "binding";
 pub const FIND: &str = "find-key";
-pub const LAYER_NAME: &str = "layer-name";
-pub const REPLACE_PATH: &str = "replace-path";
 pub const WELCOME_PATH: &str = "keymap-path";
 pub const CLOSE_KEEP: &str = "close-keep";
 pub const CLOSE_DISCARD: &str = "close-discard";

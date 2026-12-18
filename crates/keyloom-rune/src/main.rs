@@ -71,7 +71,7 @@ fn ignores_editor_path(args: &[String]) -> bool {
     args.iter().any(|arg| {
         matches!(
             arg.as_str(),
-            "--scene" | "--help" | "-h" | "--list-scenes" | "--list-stories"
+            "--scene" | "--help" | "-h" | "--list-scenes" | "--list-stories" | "--list-windows"
         )
     })
 }

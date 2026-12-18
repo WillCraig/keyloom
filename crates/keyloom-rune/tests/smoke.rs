@@ -326,8 +326,8 @@ fn scene_snapshots_and_trees_cover_every_screen() {
             .expect("run scene");
         assert_success(&output, &format!("scene {scene}"));
 
-        // Welcome is a sparse form on the empty canvas: observed PNG is ~13.6 KB
-        // with 3.66% non-background pixels, below the 20 KB / 5% editor bound.
+        // Welcome is a sparse form on the empty canvas: observed PNG is ~14 KB
+        // with ~3.8% non-background pixels, below the 20 KB / 5% editor bound.
         let min_bytes = if scene == "welcome" { 10_000 } else { 20_000 };
         assert_png(&png, min_bytes);
 
