@@ -41,12 +41,14 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 opt-level = 1
+debug = false
 
 [profile.ci]
 inherits = "dev"
 
 [profile.ci.package."*"]
 opt-level = 0
+debug = false
 
 [profile.release]
 opt-level = 3

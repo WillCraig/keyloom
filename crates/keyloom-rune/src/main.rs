@@ -7,74 +7,68 @@
 
 use std::path::PathBuf;
 
-/// Rune tooling flags that take a value, so the value is not mistaken for the
-/// keymap path.
-const RUNE_VALUE_FLAGS: &[&str] = &[
-    "--snap",
-    "--scene",
-    "--script",
-    "--tree",
-    "--tree-at",
-    "--at",
-    "--scale",
-    "--size",
-    "--fps",
-    "--frames",
-    "--theme",
-    "--html",
-    "--html-template",
-    "--html-widths",
-    "--variant",
-    "--stage",
-    "--prefer",
-    "--text-scale",
-    "--scroll-bars",
-    "--font-smoothing",
-    "--start",
-    "--shutter",
-    "--out",
-    "--video",
-    "--codec",
-    "--prores",
-    "--crf",
-    "--bitrate",
-    "--duration",
-    "--keys",
-    "--keys-theme",
-    "--pointer",
-    "--desktop",
-    "--strip",
-    "--crop",
-    "--every",
-    "--cols",
-    "--trace",
-    "--trace-all",
-    "--seed",
-    "--window",
+use rune::tooling::{FlagSpec, FlagValue, flags};
+
+/// Corner names Rune's `--keys` accepts as an optional value
+/// (`crates/rune-host/src/input/keycaps.rs` `Corner::parse`).
+const KEY_CORNERS: [&str; 6] = [
+    "bottom-left",
+    "bottom",
+    "bottom-right",
+    "top-left",
+    "top",
+    "top-right",
 ];
 
-fn keymap_arg(args: &[String]) -> Option<PathBuf> {
-    let mut skip_next = false;
-    for arg in args {
-        if skip_next {
-            skip_next = false;
-            continue;
+fn lookup<'a>(specs: &'a [FlagSpec], arg: &str) -> Option<&'a FlagSpec> {
+    specs
+        .iter()
+        .find(|flag| flag.name == arg || flag.short == Some(arg))
+}
+
+/// Whether the flag at `arg` consumes the following argument, mirroring
+/// Rune's own CLI parser (`rune-devtools/src/tooling/args.rs`), including its
+/// three optional-value flags.
+fn consumes_next(specs: &[FlagSpec], args: &[String], index: usize) -> bool {
+    let Some(flag) = lookup(specs, &args[index]) else {
+        return false;
+    };
+    let next = args.get(index + 1);
+    match flag.value {
+        FlagValue::None => false,
+        FlagValue::Required(_) => true,
+        FlagValue::Optional(_) => match flag.name {
+            "--keys" => next.is_some_and(|value| KEY_CORNERS.contains(&value.as_str())),
+            "--playground" | "--list-stories" => next.is_some_and(|value| !value.starts_with("--")),
+            _ => next.is_some_and(|value| !value.starts_with('-')),
+        },
+        _ => false,
+    }
+}
+
+/// The first positional argument after skipping Rune's tooling flags; this is
+/// the keymap path to open.
+pub fn keymap_arg(args: &[String]) -> Option<PathBuf> {
+    let specs = flags();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if let Some(flag) = lookup(specs, arg) {
+            let _ = flag;
+            if consumes_next(specs, args, index) {
+                index += 1;
+            }
+        } else if !arg.starts_with('-') {
+            return Some(PathBuf::from(arg));
         }
-        if RUNE_VALUE_FLAGS.contains(&arg.as_str()) {
-            skip_next = true;
-            continue;
-        }
-        if arg.starts_with('-') {
-            continue;
-        }
-        return Some(PathBuf::from(arg));
+        index += 1;
     }
     None
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--version" || a == "-V") {
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-V") {
         println!("keyloom-rune {}", env!("CARGO_PKG_VERSION"));
         return;
     }
@@ -85,5 +79,109 @@ fn main() {
     if let Err(error) = result {
         eprintln!("{error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn bare_invocation_has_no_keymap_path() {
+        assert_eq!(keymap_arg(&args(&[])), None);
+    }
+
+    #[test]
+    fn plain_path_is_the_keymap() {
+        assert_eq!(
+            keymap_arg(&args(&["adv360.keymap"])),
+            Some(PathBuf::from("adv360.keymap"))
+        );
+    }
+
+    #[test]
+    fn tooling_flags_with_values_are_skipped() {
+        assert_eq!(
+            keymap_arg(&args(&[
+                "--snap",
+                "out.png",
+                "--scene",
+                "board",
+                "--scale",
+                "1",
+                "stock.keymap"
+            ])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+        assert_eq!(
+            keymap_arg(&args(&[
+                "--plan",
+                "p.json",
+                "--window-script",
+                "w.json",
+                "--cpu-boot",
+                "x",
+                "--cpu-boot-threads",
+                "2",
+                "stock.keymap"
+            ])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+    }
+
+    #[test]
+    fn pointer_and_keys_switches_do_not_eat_the_next_flag() {
+        assert_eq!(
+            keymap_arg(&args(&["--pointer", "--snap", "out.png", "stock.keymap"])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+        assert_eq!(
+            keymap_arg(&args(&["--keys", "--snap", "out.png", "stock.keymap"])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+        assert_eq!(
+            keymap_arg(&args(&["--keys", "stock.keymap"])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+        assert_eq!(
+            keymap_arg(&args(&[
+                "--keys",
+                "bottom-left",
+                "--snap",
+                "out.png",
+                "stock.keymap"
+            ])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+    }
+
+    #[test]
+    fn optional_playground_and_story_flags_skip_their_value() {
+        assert_eq!(
+            keymap_arg(&args(&["--playground", "Story", "stock.keymap"])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+        assert_eq!(
+            keymap_arg(&args(&[
+                "--playground",
+                "--snap",
+                "out.png",
+                "stock.keymap"
+            ])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+        assert_eq!(
+            keymap_arg(&args(&["--list-stories", "stories.json", "stock.keymap"])),
+            Some(PathBuf::from("stock.keymap"))
+        );
+    }
+
+    #[test]
+    fn missing_required_value_leaves_no_path() {
+        assert_eq!(keymap_arg(&args(&["--snap"])), None);
     }
 }

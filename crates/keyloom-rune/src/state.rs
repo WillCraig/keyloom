@@ -120,7 +120,7 @@ impl Keyloom {
     /// Returns the element key that should receive focus after the state
     /// change (`board` when a keymap opened).
     pub fn welcome_open_typed(&mut self) -> Option<&'static str> {
-        let text = self.welcome.path.text.trim().to_owned();
+        let text = EditorState::live_text(&self.welcome.path).trim().to_owned();
         if text.is_empty() {
             self.welcome.status = "Type a keymap path.".to_owned();
             return None;
@@ -132,6 +132,7 @@ impl Keyloom {
         }
         match EditorState::open(path) {
             Ok(editor) => {
+                self.welcome.path.focused = false;
                 self.editor = Some(Box::new(editor));
                 self.screen = Screen::Editor;
                 Some("board")
@@ -287,9 +288,18 @@ impl EditorState {
         }
     }
 
+    /// What a text field currently shows: committed text with any active IME
+    /// preedit spliced in at its selection, exactly as Rune lays it out and as
+    /// GPUI's `InputState::value()` reports marked text. Live search and the
+    /// binding note read this so composition updates them before commit.
+    #[must_use]
+    pub fn live_text(edit: &TextEdit) -> String {
+        edit.display().0
+    }
+
     #[must_use]
     pub fn field_text(&self) -> String {
-        self.binding.text.clone()
+        Self::live_text(&self.binding)
     }
 
     /// Splice the Binding field into the selected key, if any. Records one
@@ -466,7 +476,7 @@ impl EditorState {
     /// source's own sibling layout is never adopted; the open window's
     /// layout stays the board geometry.
     pub fn begin_replace_from_path(&mut self) {
-        let text = self.replace_path.text.trim().to_owned();
+        let text = Self::live_text(&self.replace_path).trim().to_owned();
         if text.is_empty() {
             self.status = self.report("Type a keymap path to replace from.");
             return;
@@ -635,7 +645,7 @@ impl EditorState {
         if !self.commit_field() {
             return;
         }
-        let name = self.layer_name.text.clone();
+        let name = Self::live_text(&self.layer_name);
         let before = self.keymap.source().to_owned();
         match self.keymap.rename_layer(self.layer, &name) {
             Ok(()) => self.finish_layer(&before, None),
@@ -723,7 +733,7 @@ impl EditorState {
 
     #[must_use]
     pub fn search_matches(&self) -> Vec<Pick> {
-        search_actions(&self.search.text)
+        search_actions(&Self::live_text(&self.search))
             .into_iter()
             .map(|action| Pick {
                 binding: action.binding.clone(),

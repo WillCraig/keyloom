@@ -44,7 +44,7 @@ pub const KEYCAP: TextStyle = TextStyle::new(12.0, 400.0);
 pub const TITLE: TextStyle = TextStyle::new(14.0, 600.0);
 /// Monospace status/rows where useful (Rune's `MONO_CAPTION` is sans unless `.mono()`).
 pub const MONO: TextStyle = type_::MONO_CAPTION.mono();
-pub const INPUT: TextStyle = type_::BODY;
+pub const INPUT: TextStyle = TextStyle::new(14.0, 400.0);
 
 pub const PX_SM: f32 = 12.0;
 pub const PX_MD: f32 = 16.0;

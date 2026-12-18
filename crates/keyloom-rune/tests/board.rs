@@ -206,14 +206,15 @@ fn board_is_the_initial_focus_target() {
 #[test]
 fn board_scrolls_when_content_overflows() {
     // At the default 1240x760 window, the stock board content is ~386 pt tall and
-    // fits in the 587 pt board viewport. Use a shorter window so it overflows.
+    // fits in the board viewport once every panel is rendered. Use a shorter
+    // window so the board viewport is positive but shorter than its content.
     let dir = temp_dir("board-scroll");
     let path = dir.join("adv360.keymap");
     std::fs::write(&path, STOCK).expect("keymap");
     std::fs::write(dir.join("info.json"), INFO).expect("layout");
     let editor = EditorState::open(path).expect("open keymap");
     let mut rt =
-        shell::app_with_editor(editor).headless_runtime((1240.0, 420.0), Env::new(true, 1.0));
+        shell::app_with_editor(editor).headless_runtime((1240.0, 560.0), Env::new(true, 1.0));
     rt.frame(0.0);
 
     let expected_inner = ed(&rt).layout.extent().1 * UNIT + PAD * 2.0;

@@ -153,13 +153,29 @@ pub fn type_text(rt: &mut Runtime<Keyloom>, text: &str) {
     }
 }
 
-/// The plain primary-modifier chord Rune reports on every platform
-/// (`Key::Command(c)` with `Mods { cmd: true, .. }`).
+/// The host-shaped primary-modifier chord: Rune's native hosts report Ctrl as
+/// `{cmd, ctrl}` off macOS and Cmd as `{cmd, logo}` on macOS, always as
+/// `Key::Command(c)`.
 pub fn command_event(c: char, shift: bool) -> KeyEvent {
     KeyEvent {
         key: Key::Command(c),
         mods: Mods {
             cmd: true,
+            ctrl: !cfg!(target_os = "macos"),
+            logo: cfg!(target_os = "macos"),
+            shift,
+            ..Mods::default()
+        },
+    }
+}
+
+/// The macOS host shape: native Cmd sets both `cmd` and `logo`.
+pub fn mac_command_event(c: char, shift: bool) -> KeyEvent {
+    KeyEvent {
+        key: Key::Command(c),
+        mods: Mods {
+            cmd: true,
+            logo: true,
             shift,
             ..Mods::default()
         },

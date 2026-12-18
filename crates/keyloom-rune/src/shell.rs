@@ -79,8 +79,9 @@ pub fn run_ask() -> Result<(), String> {
 }
 
 /// The whole window view.
-pub fn view(s: &Keyloom, _cx: &mut Cx<Keyloom>) -> El {
+pub fn view(s: &Keyloom, cx: &mut Cx<Keyloom>) -> El {
     let p = theme::palette();
+    cx.foreground(p.ink);
     if welcome::is_visible(s) {
         return welcome::welcome_view(s, &p);
     }
