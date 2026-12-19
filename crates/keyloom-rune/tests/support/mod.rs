@@ -239,6 +239,21 @@ pub fn command_event(c: char, shift: bool) -> KeyEvent {
     }
 }
 
+/// The non-macOS host shape (`{cmd, ctrl}`), independent of the test host OS.
+/// Tests that pin `KeyPlatform::Linux` must use this instead of `command_event`,
+/// whose `cfg!(target_os = "macos")` would produce the macOS shape on a Mac.
+pub fn linux_command_event(c: char, shift: bool) -> KeyEvent {
+    KeyEvent {
+        key: Key::Command(c),
+        mods: Mods {
+            cmd: true,
+            ctrl: true,
+            shift,
+            ..Mods::default()
+        },
+    }
+}
+
 /// The macOS host shape: native Cmd sets both `cmd` and `logo`.
 pub fn mac_command_event(c: char, shift: bool) -> KeyEvent {
     KeyEvent {

@@ -227,7 +227,7 @@ fn k2_undo_and_redo_failure_statuses() {
     assert_ne!(parse_error.len(), 0);
 
     // `record` stores the before snapshot in `past`, so seeding it with an
-    // unparseable keymap makes the next undo fail.
+    // unparsable keymap makes the next undo fail.
     rt.update(|s, _| {
         let state = s.ed_mut();
         let current = state.keymap.source().to_owned();

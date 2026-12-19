@@ -259,7 +259,7 @@ fn board_undo_and_redo_chords_restore_bytes_without_writing() {
 
     // Primary + Z undoes on the board; selection stays on key 1 and the
     // Binding field refreshes to that key's stored binding.
-    press_event(&mut rt, command_event('z', false));
+    press_event(&mut rt, linux_command_event('z', false));
     assert_eq!(ed(&rt).keymap.binding(0, 0), Some("&kp EQUAL"));
     assert_eq!(label(&rt, "status"), "Undone");
     assert_eq!(ed(&rt).selected, Some(1));
@@ -311,7 +311,7 @@ fn board_undo_and_redo_chords_restore_bytes_without_writing() {
     assert_eq!(std::fs::read_to_string(&path).expect("keymap"), original);
 
     // Primary + Shift + Z redoes.
-    press_event(&mut rt, command_event('z', true));
+    press_event(&mut rt, linux_command_event('z', true));
     assert_eq!(ed(&rt).keymap.binding(0, 0), Some("&kp Q"));
     assert_eq!(label(&rt, "status"), with_disk("Redone"));
     assert_eq!(ed(&rt).selected, Some(1));

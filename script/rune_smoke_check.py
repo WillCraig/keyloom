@@ -1,6 +1,6 @@
 """Headless checks for the Rune smoke script.
 
-Stdlib only (no PIL): decodes 8-bit RGBA PNGs with struct/zlib, reads the
+Stdlib only (no PIL): decodes 8-bit RGBA PNG files with struct/zlib, reads the
 `--tree` JSON, and verifies the scripted edit/save/layer/undo run and disk bytes.
 """
 
