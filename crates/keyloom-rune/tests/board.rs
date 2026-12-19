@@ -29,6 +29,17 @@ fn stock_keymap_draws_76_keycaps_as_buttons() {
 }
 
 #[test]
+fn key_54_n_has_visible_and_spoken_n_legend() {
+    let (_dir, rt) = runtime_for_source("board-key54-n", STOCK);
+    assert_eq!(
+        ed(&rt).keyword_for(54),
+        ("N".to_owned(), "N".to_owned()),
+        "V-2: &kp N at key 54 must keep its N legend and plain name"
+    );
+    assert_eq!(label(&rt, "key-54"), "Base key 54: N");
+}
+
+#[test]
 fn clicking_keycaps_selects_commits_and_reports_unbound_layer() {
     let (_dir, mut rt) = runtime_for_source("board-click", STOCK);
     let stored = ed(&rt)

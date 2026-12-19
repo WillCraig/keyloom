@@ -22,21 +22,15 @@ cargo metadata --format-version 1 --locked \
 
 The corpus is input for the byte-stable round trip. keyloom does not ship those keymaps as product data.
 
-## Rune (migration, alongside GPUI until cutover)
+## Rune
 
 | Component | Source | Pinned revision | License |
 | --- | --- | --- | --- |
 | `rune` and its sibling workspace crates (57 git packages; see `Cargo.lock`) | [anomalyco/rune](https://github.com/anomalyco/rune) | `c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47` | MIT (Copyright (c) 2026 Anomaly); `rune-svg` is MIT AND BSD-3-Clause; `rune-text-fonts` is MIT AND OFL-1.1 |
 
-Rune is used only by the `keyloom-rune` implementation crate, which lands
-alongside the GPUI editor until the cutover is approved. The GPUI `keyloom`
-crate and its dependencies remain in the workspace and are still the shipped
-editor; this entry is additive. All Rune crates come from one pinned git
-revision, so `deny.toml` allows `https://github.com/anomalyco/rune` in
-`[sources].allow-git` while keeping `unknown-git = "deny"`.
+Rune is the Keyloom desktop UI: `crates/keyloom-rune` is linked into the default `keyloom` binary. The GPUI window and `gpui-kit` dependency were removed in the cutover. All Rune crates come from one pinned git revision, so `deny.toml` allows `https://github.com/anomalyco/rune` in `[sources].allow-git` while keeping `unknown-git = "deny"`. The rev-bump policy is in `docs/rune-migration/PINS.md`.
 
-Rune is MIT-licensed, but binaries built with it also carry Rune's third-party
-notices:
+Rune is MIT-licensed, but binaries built with it also carry Rune's third-party notices:
 
 - Rune `LICENSE` — MIT, Copyright (c) 2026 Anomaly.
 - Rune `THIRD_PARTY_NOTICES.md` — Chromium Windows cursor PNG files (BSD-3-Clause,

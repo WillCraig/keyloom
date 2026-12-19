@@ -4,9 +4,9 @@ Keyloom is a native editor for ZMK `.keymap` files. The working name is keyloom.
 
 The `.keymap` bytes are the source of truth. A key change replaces one binding span. Comments, `#include` lines, `#define` lines, and the `behaviors` block stay where they were. Save writes the file that was opened. It does not flash the keyboard.
 
-## Direction (2026-12-08)
+## Direction (updated 2026-12-19; original 2026-12-08)
 
-**Rust first, desktop first.** Keyloom is the Rust app (a GPUI window plus the `keyloom` command line) for **Mac, Linux and Windows**. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out. This replaces the earlier plan to move to an Apple-only SwiftUI app and to retire the GPUI window from `main`. GPUI is production-grade on Mac, Linux and Windows. Rune (#28) stays an optional, later spike, because it is pre-release.
+**Rust first, desktop first.** Keyloom is the Rust app (a Rune window plus the `keyloom` command line) for **Mac, Linux and Windows**. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out. This replaces the earlier plan to move to an Apple-only SwiftUI app and to retire the desktop window from `main`. The desktop window moved from GPUI to Rune (#28; PR #76 added the Rune crate, then the cutover PR made Rune the default and removed GPUI, with git history as the fallback). Rune is pinned to one exact revision in `docs/rune-migration/PINS.md`; pin bumps are deliberate and re-gated.
 
 The byte-preserving Rust core in `crates/keyloom-keymap` is the single source of truth for every UI, with its fuzz suite, `proptest` invariants, and line-coverage floor intact.
 
@@ -14,19 +14,19 @@ The byte-preserving Rust core in `crates/keyloom-keymap` is the single source of
 
 This file has two parts. Direction, Architecture, and Milestones & Status are the plan and the current status. The detailed file-mode product roadmap further below is the spec for the editor and the CLI: the splice rule, the search catalog, the file commands, and the slice specs. Read Milestones & Status for what is done now. A statement in the file-mode sections about what this tree does or does not contain describes an earlier baseline; where the two differ, Milestones & Status and the code on `main` win.
 
-File-mode Next slices 1 to 9 have shipped in the GPUI editor, in slice order as #21, #22, #24, #25, #20, #23, #26, #27, and #44 (slice 9, replacing the open file with a keymap the person chooses). Headless editor, CLI, and skill tests (#19) and the Advantage360 Pro firmware safety gates (#32, `docs/firmware-safety.md`) also landed after the file-mode text was written. Later topics that appear in both parts, such as ZMK Studio, `macros.dtsi`, behaviors, and firmware, are kept in both places on purpose: the checklists give the status and the file-mode text keeps the fuller spec.
+File-mode Next slices 1 to 9 shipped in the original editor, in slice order as #21, #22, #24, #25, #20, #23, #26, #27, and #44 (slice 9, replacing the open file with a keymap the person chooses); the cutover ported those behaviors and their tests to Rune. Headless editor, CLI, and skill tests (#19) and the Advantage360 Pro firmware safety gates (#32, `docs/firmware-safety.md`) also landed after the file-mode text was written. Later topics that appear in both parts, such as ZMK Studio, `macros.dtsi`, behaviors, and firmware, are kept in both places on purpose: the checklists give the status and the file-mode text keeps the fuller spec. The detailed file-mode sections below keep the original acceptance wording; the behavior is now covered by the Rune suite.
 
 ## Architecture
 
 - **Core parser & splicer (`crates/keyloom-keymap`)**: pure Rust (`unsafe_code = "forbid"`), tree-sitter-devicetree span splicing, 100-step undo/redo byte snapshots, `info.json` KLE layout math, plain-language action catalog, modifier combo synthesis, and quick-layout diff previews.
-- **Desktop app and CLI (`crates/keyloom`)**: the GPUI window and the `inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` commands, in one binary today. A headless CLI build is part of the early release (#50).
+- **Desktop app and CLI (`crates/keyloom` + `crates/keyloom-rune`)**: the default `keyloom` binary holds the `inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` commands plus the window entry; `crates/keyloom-rune` is the Rune UI library it links. A headless CLI build is part of the early release (#50).
 - **CI**: GitHub-hosted runners only (public repository; never self-hosted). Tests run on Ubuntu, macOS, and Windows, and a release build runs per OS.
 - **Deferred, Apple**: `crates/keyloom-ffi` (UniFFI bridge), `apps/keyloom-apple` (SwiftUI), `.github/workflows/apple.yml`, and `script/build-xcframework.sh` came in with #30 and live only on the paused `swiftui-apple` branch (kept, never deleted). Will decided on 2026-12-08 to remove them from `main` with a revert PR (#51) and to leave `swiftui-apple` as-is and documented. They are not part of the desktop plan.
 
 ## Milestones & Status
 
 ### Desktop first (current)
-- [x] Rust/GPUI editor on the shared core: file-mode slices 1 to 8, undo and redo, search, quick layouts, headless tests, the CLI, and the agent skill.
+- [x] Rust/Rune editor on the shared core: file-mode slices 1 to 8, undo and redo, search, quick layouts, headless tests, the CLI, and the agent skill (GPUI removed in the 2026-12-19 cutover).
 - [x] Advantage360 Pro firmware safety gates (#32).
 - [x] Windows tests and the Windows build pass on GitHub-hosted runners.
 - [ ] Windows check no longer allowed to fail, and added to branch protection (#45).
@@ -36,7 +36,7 @@ File-mode Next slices 1 to 9 have shipped in the GPUI editor, in slice order as 
 - [x] Slice 9: replace the open file with another keymap (#44).
 - [ ] `macros.dtsi` editor without a 12-macro cap, and structured editors for home-row mods, tap dance, and mod-morph, while preserving raw round-tripping.
 - [ ] Live ZMK Studio on the desktop (see "Live Studio, then MCP" below).
-- [ ] Optional, later: Rune spike (#28).
+- [x] Rune editor (#28): PR #76 added `crates/keyloom-rune` alongside GPUI; the cutover PR made Rune the default `keyloom` window and removed GPUI.
 
 ### Deferred: iPad / Apple (paused on `swiftui-apple`; #29, #49)
 
@@ -83,7 +83,7 @@ The earlier Phase 4 plan to retire `crates/keyloom` from `main` is cancelled. Th
 
 ## File-mode product roadmap
 
-The sections below are the file-mode roadmap in full, with headings moved down one level so they sit under this heading. Nothing substantive was dropped in the merge. The Shipped baseline and the Next bar describe the GPUI editor at the time of writing, before slices 1 to 8 landed; use Milestones & Status above for current status and this text for the behavior each slice was required to keep, including the done-when tests.
+The sections below are the file-mode roadmap in full, with headings moved down one level so they sit under this heading. Nothing substantive was dropped in the merge. The Shipped baseline and the Next bar describe the editor at the time of writing, before slices 1 to 8 landed; use Milestones & Status above for current status and this text for the behavior each slice was required to keep, including the done-when tests.
 
 ### How to read this
 
@@ -173,7 +173,7 @@ Exit 0 means the command finished (`diff` stays 0 when the files differ). Exit 1
 
 #### Checks and builds
 
-Pull requests run fmt, clippy, `cargo deny`, `cargo machete`, typos, actionlint, nextest on Ubuntu and macOS, `keyloom-keymap` line coverage with the floor in `coverage-floor.txt` (85), and a smoke launch under Xvfb. Windows nextest runs the same suite and must pass. The weekly fuzz target parses, then tries `replace_binding(0, 0, "&kp A")`, for 120 seconds. It is not a pull-request check.
+Pull requests run fmt, clippy, `cargo deny`, `cargo machete`, typos, actionlint, `script/test.sh` on Ubuntu, macOS and Windows, `keyloom-keymap` line coverage with the floor in `coverage-floor.txt` (85), and the headless Rune smoke (`script/rune_smoke.sh`) in the `ci / smoke` job. The `smoke nightly` workflow runs the headless smoke on a schedule and by manual dispatch only, not on pull requests. The weekly fuzz target parses, then tries `replace_binding(0, 0, "&kp A")`, for 120 seconds. It is not a pull-request check.
 
 Pushing `main` builds `keyloom-linux-x86_64`, `keyloom-macos-aarch64`, and `keyloom-windows-x86_64.exe` as workflow artifacts, and runs `keyloom validate` on the stock keymap with each one. The Windows build must pass. That workflow does not publish a download page and does not build keyboard firmware.
 
@@ -181,7 +181,7 @@ The corpus keymaps (corne, cradio, kyria, lily58, sofle) and `fixtures/synthetic
 
 ### Next
 
-File mode only. Each slice is one pull request with a GPUI or keymap test that saves a temp copy and checks the bytes outside the edit. Update this file and the "today" column in `docs/clique-parity.md` in that same slice.
+File mode only. Each slice is one pull request with a Rune (or keymap) test that saves a temp copy and checks the bytes outside the edit. Update this file and the "today" column in `docs/clique-parity.md` in that same slice.
 
 #### 1. The selected key, and the bindings the Adv360 files already use
 
@@ -200,7 +200,7 @@ Add `&sys_reset` as "System reset", distinct from bootloader, because the labele
 
 Keep the cap of eight and the current ranking. Titles have to be the words a person types (`battery`, `bluetooth`, `scroll`, `keypad plus`) so the exact-title rank still wins. A query for `bluetooth` fits profiles 1–5 and clear inside the cap.
 
-Done when a GPUI test opens the mouse keymap, selects `&mkp MB4`, shows a plain name, searches `battery`, applies `&stp STP_BAT`, and the bytes outside that span still contain the homerow behavior and `#include "macros.dtsi"`.
+Done when an editor test opens the mouse keymap, selects `&mkp MB4`, shows a plain name, searches `battery`, applies `&stp STP_BAT`, and the bytes outside that span still contain the homerow behavior and `#include "macros.dtsi"`.
 
 #### 2. Name the key when something fails
 
@@ -216,7 +216,7 @@ Undo and Redo shortcuts call the same history as the buttons and still do not wr
 
 Shortcuts apply when Find and Binding are not focused. Typing in Binding still replaces that binding. Typing in Find still searches. Taking those characters would fight the fields.
 
-Done when a GPUI test moves off key 0 without a click, undoes with the shortcut, and Save writes the undone bytes.
+Done when an editor test moves off key 0 without a click, undoes with the shortcut, and Save writes the undone bytes.
 
 #### 4. Open, zoom, and keep unsaved bytes
 
@@ -228,7 +228,7 @@ Zoom scales the board. Both halves stay in the layout. Legends stay upright. The
 
 The window remembers the source it loaded or last saved. Undo can make the window differ from disk again, which is already true and easy to miss because the status then says `Undone`. When the sources differ, the status says the file on disk is unchanged. Closing the window asks before discarding that difference.
 
-Done when a GPUI test opens a path from the empty window, zooms, undoes a saved edit, and the file on disk changes only after the next Save.
+Done when an editor test opens a path from the empty window, zooms, undoes a saved edit, and the file on disk changes only after the next Save.
 
 #### 5. A four-step guide
 

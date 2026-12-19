@@ -7,10 +7,10 @@ inputs:
     default: rustfmt,clippy
   gui:
     description: >-
-      Linux libraries GPUI needs. "true" installs only the link-time
-      libraries (script/linux-gui-deps.sh --link-only); "smoke" also
-      installs the Xvfb/window-manager/screenshot stack the smoke job
-      needs. Any other value installs nothing extra.
+      Linux libraries the desktop app needs. "true" installs only the
+      link-time libraries (script/linux-gui-deps.sh --link-only); "smoke"
+      also installs the extra runtime graphics packages the smoke job
+      uses. Any other value installs nothing extra.
     required: false
     default: "false"
 runs:
@@ -27,11 +27,11 @@ runs:
         # leave the next run cold). Cargo fingerprints still guard
         # correctness; this only widens when a snapshot is saved.
         cache-on-failure: "true"
-    - name: Linux GUI libraries (link-time only)
+    - name: Linux desktop libraries (link-time only)
       if: inputs.gui == 'true' && runner.os == 'Linux'
       shell: bash
       run: bash script/linux-gui-deps.sh --link-only
-    - name: Linux smoke-test libraries
+    - name: Linux smoke runtime libraries
       if: inputs.gui == 'smoke' && runner.os == 'Linux'
       shell: bash
       run: bash script/linux-gui-deps.sh

@@ -1,9 +1,12 @@
-//! `keyloom-rune [FILE.keymap]` — the Rune build of the Keyloom window.
+//! Routing of Rune's headless tooling flags on the `keyloom` command line.
 //!
-//! Bare, it opens the welcome screen. With one keymap path it opens the editor.
-//! Rune's own headless tooling flags (`--snap`, `--tree`, `--script`,
-//! `--scene`, `--list-scenes`, ...) are parsed by the runtime in debug builds
-//! (release builds need the `tooling` feature) and are not treated as a path.
+//! Debug and CI builds expose Rune's `--snap`, `--tree`, `--script`, `--scene`,
+//! `--list-scenes`, ... flags through Rune's default `devtools` feature. The
+//! default `keyloom` binary detects such an invocation before its file-command
+//! parser and opens the editor (or the requested scene) so the Rune runtime
+//! consumes the flags. Release builds without Rune's `tooling` feature report
+//! no tooling flags, so every invocation goes through the normal CLI/window
+//! path.
 
 use std::path::PathBuf;
 
@@ -19,6 +22,18 @@ const KEY_CORNERS: [&str; 6] = [
     "top",
     "top-right",
 ];
+
+/// The file-command subcommands parsed by `keyloom`'s CLI. An invocation that
+/// names one stays in the CLI even when it also carries a flag Rune's tooling
+/// table happens to know (for example `render --out layout.svg`).
+const CLI_COMMANDS: [&str; 11] = [
+    "inspect", "get", "set", "diff", "validate", "render", "import", "help", "version", "studio",
+    "mcp",
+];
+
+/// Flags that belong to the `keyloom` CLI (or are shared spellings) and must
+/// never by themselves turn an invocation into a Rune tooling run.
+const CLI_FLAGS: [&str; 6] = ["--json", "--dry-run", "--help", "-h", "--version", "-V"];
 
 fn lookup<'a>(specs: &'a [FlagSpec], arg: &str) -> Option<&'a FlagSpec> {
     specs
@@ -45,6 +60,19 @@ fn consumes_next(specs: &[FlagSpec], args: &[String], index: usize) -> bool {
     }
 }
 
+/// Whether this invocation asks for Rune's headless tooling rather than a
+/// file-command or a normal window open. False in release builds that do not
+/// enable Rune's tooling flags (their flag table is empty).
+pub fn is_tooling_invocation(args: &[String]) -> bool {
+    if args.iter().any(|arg| CLI_COMMANDS.contains(&arg.as_str())) {
+        return false;
+    }
+    let specs = flags();
+    args.iter().any(|arg| {
+        !CLI_FLAGS.contains(&arg.as_str()) && arg.starts_with('-') && lookup(specs, arg).is_some()
+    })
+}
+
 /// The first positional argument after skipping Rune's tooling flags; this is
 /// the keymap path to open.
 pub fn keymap_arg(args: &[String]) -> Option<PathBuf> {
@@ -67,29 +95,13 @@ pub fn keymap_arg(args: &[String]) -> Option<PathBuf> {
 /// Tooling invocations that do not need an editor opened from a path:
 /// help/listing exits before the app exists, and `--scene` replaces the
 /// initial state anyway (a scene is a deterministic fixture snapshot).
-fn ignores_editor_path(args: &[String]) -> bool {
+pub fn ignores_editor_path(args: &[String]) -> bool {
     args.iter().any(|arg| {
         matches!(
             arg.as_str(),
             "--scene" | "--help" | "-h" | "--list-scenes" | "--list-stories" | "--list-windows"
         )
     })
-}
-
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() == 1 && (args[0] == "--version" || args[0] == "-V") {
-        println!("keyloom-rune {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
-    let result = match keymap_arg(&args) {
-        Some(path) if !ignores_editor_path(&args) => keyloom_rune::run(path),
-        _ => keyloom_rune::run_ask(),
-    };
-    if let Err(error) = result {
-        eprintln!("{error}");
-        std::process::exit(1);
-    }
 }
 
 #[cfg(test)]
@@ -213,5 +225,33 @@ mod tests {
             "stock.keymap"
         ])));
         assert!(!ignores_editor_path(&args(&["stock.keymap"])));
+    }
+
+    #[test]
+    fn tooling_invocation_is_separate_from_cli_commands() {
+        assert!(is_tooling_invocation(&args(&["--list-scenes"])));
+        assert!(is_tooling_invocation(&args(&["--scene", "board"])));
+        assert!(is_tooling_invocation(&args(&[
+            "--script",
+            "s.json",
+            "--snap",
+            "out.png",
+            "stock.keymap"
+        ])));
+        assert!(!is_tooling_invocation(&args(&[])));
+        assert!(!is_tooling_invocation(&args(&["stock.keymap"])));
+        assert!(!is_tooling_invocation(&args(&["--help"])));
+        assert!(!is_tooling_invocation(&args(&["--version"])));
+        assert!(!is_tooling_invocation(&args(&[
+            "render",
+            "stock.keymap",
+            "--out",
+            "layout.svg"
+        ])));
+        assert!(!is_tooling_invocation(&args(&[
+            "inspect",
+            "stock.keymap",
+            "--json"
+        ])));
     }
 }

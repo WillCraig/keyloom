@@ -1,61 +1,65 @@
 # Testing Keyloom without a display
 
-Keyloom's pull-request suite runs on GitHub-hosted runners. `bash script/test.sh` is the command an agent runs locally. It covers the parser, the file commands, the render pictures, the agent skill, and the editor window. It does not start Xvfb.
+Keyloom's pull-request suite runs on GitHub-hosted runners. `bash script/test.sh` is the command an agent runs locally. It covers the parser, the file commands, the render pictures, the agent skill, and the Rune editor window. It does not open a window or start Xvfb. The detailed Rune migration evidence and commands are in [`docs/rune-migration/HEADLESS.md`](rune-migration/HEADLESS.md).
 
-## How a GPUI app is tested headlessly
+## How the Rune editor is tested headlessly
 
-Keyloom links `gpui-pre` 0.3.14 through GPUI Kit 0.11.0. The editor tests call Kit's wrappers. The GPUI 0.3 testing guide describes the same model underneath them.
+Keyloom links the Rune UI library in `crates/keyloom-rune` into the default `keyloom` binary in `crates/keyloom`. The editor state machine (`state.rs`) owns opening, commit triggers, undo/redo, save, zoom, search, replace, close-dirty checks, layers, modifiers, quick layouts and the guide flag; the view modules build Rune elements from that state.
 
-GPUI keeps its test helpers behind the `test-support` feature. With that feature, `TestApp` and `TestAppContext` build a real app on a deterministic scheduler and a test platform that does not open a window. `#[gpui::test]` injects a `TestAppContext`. `TestAppContext::add_window_view` returns the root entity and a `VisualTestContext` bound to that window. Input is simulated, then the test reads the entity.
+The integration tests in `crates/keyloom-rune/tests/` drive Rune's public `Runtime<Keyloom>` directly with no window or display. `tests/support/mod.rs` wraps the runtime in the vocabulary of the editor tests: `click(id)` calls `rt.click`, typing sends one `Key::Text` per character, `press(Key::Enter/Backspace)` sends key events, text fields are edited through the real focused `TextEdit`, `field_value` reads state, `label(id)` reads the element's accessible name/label, `rect(id)` reads geometry, and `focused_key()` reads `presented_focus_key()`. Tests settle frames with `rt.frame(0.0)`. Focus and element roles/labels/values/text are read from the rendered element tree that `Runtime::accessibility_json` and the `--tree` flag expose.
 
-The GPUI testing guide lists the operations: `draw` (so hit testing sees the last frame), `simulate_click`, `simulate_keystrokes` (space-separated key names such as `cmd-s`), `simulate_keystroke`, `simulate_input` (one keystroke per character), mouse move, scroll, and resize. `run_until_parked` drains tasks that can make progress. `advance_clock` fires timers. Windows start inactive; keystrokes still reach the focused element, and `activate` is what runs focus listeners. `debug_selector` plus `VisualTestContext::debug_bounds` reports where an element was painted. Clipboard writes, prompts, and opened URLs stay in memory. `#[gpui::property_test]` shrinks generated inputs. Seeds are replayed with `SEED`.
+The 23 GPUI editor tests plus `changed_ends` from the pre-cutover implementation were ported name-for-name and assertion-for-assertion into `tests/parity_01_editing.rs`, `parity_02_layers_errors.rs`, `parity_03_welcome_board.rs` and `parity_04_replace_keyboard.rs`. The GPUI native close prompt was replaced by the custom `close-prompt` modal (`close-keep` / `close-discard`), and focus is checked through `presented_focus_key()` and element `focused`. The tests exercise the same flows: open a temp copy of the stock keymap, check the element tree, select keys, search, press Enter, undo/redo, save, layers, modifiers, quick layouts, replace, errors and the guide.
 
-Sources:
+## IME and text fields under the headless runtime
 
-- [GPUI testing guide](https://docs.rs/gpui-ce/latest/gpui/_documentation/guides/testing/index.html) (`gpui` 0.3.0)
-- [`TestAppContext`](https://docs.rs/gpui-ce/latest/gpui/struct.TestAppContext.html) and [`VisualTestContext`](https://docs.rs/gpui-ce/latest/gpui/struct.VisualTestContext.html)
-- [`test_context.rs`](https://docs.rs/gpui-ce/latest/src/gpui/app/test_context.rs.html) (`simulate_keystrokes`, `simulate_input`, `dispatch_keystroke`)
-- [`gpui_platform::headless`](https://docs.rs/gpui_ce_platform/latest/src/gpui_ce_platform/gpui_platform.rs.html) returns an application that does not connect to a display. `current_headless_renderer` (feature `test-support` or `bench-support`) is a Metal renderer on macOS and a WGPU renderer on Linux, and it is absent on other platforms.
+`Runtime::ime(rune::Ime::Preedit(..) / Commit(..))` drives a real `TextEdit` composition in `tests/ime_fields.rs`. What headless proves:
 
-Keyloom depends on GPUI Kit 0.11.0, which re-exports that context and adds a component harness. Enable `gpui-kit/test-support` (Keyloom's `keyloom/test-support` feature does this). `#[gpui_kit::test]` provides the context. `gpui_kit::test::TestWindowExt` drives a window that was opened with `open_window`:
+- All five single-line inputs (`keymap-path`, `find-key`, `binding`, `layer-name`, `replace-path`) are text inputs with the expected labels, placeholders, widths and roles, and keep their own caret, selection, undo/redo and clipboard shortcuts.
+- Live search reads the composed text: picks change while a preedit is active, before commit; commit updates committed text. The binding note follows preedit, and Enter during a preedit does not submit the Welcome path field.
+- Each field isolates the board's history shortcuts: board Left/Right and Ctrl/Cmd-Z do not fire while a field is focused.
 
-| Call | What it does |
-| --- | --- |
-| `render_frame` | Completes a frame so the next query sees the current tree |
-| `find` / `try_find` / `find_all` | Read an `ElementSnapshot` from the last frame. `find_all` includes invisible elements |
-| `click`, `press`, `input` | Native pointer and key dispatch. `press("enter")` sends key-down/key-up and does not inject an IME newline. `input` types into the focused control |
-| `ElementSnapshot` | `role`, `label`, `value`, `bounds`, `visible`, `focused`, and control state. `label` and `value` are accessibility properties |
+What this cannot prove is listed below under "What this suite does not claim".
 
-`.test_support()` on a `div` registers that element when the feature is on, and is a no-op wrapper in a production build. Kit controls such as `Button` and `Input` register themselves.
+## Headless binary tooling (`script/rune_smoke.sh`)
 
-Sources for the Kit harness:
+Debug and CI builds expose Rune's headless tooling flags through its default `devtools` feature. The default `keyloom` binary detects such an invocation before its file-command parser (`crates/keyloom-rune/src/tooling.rs`) and lets the Rune runtime consume the flags. Release builds leave Rune tooling off and link only the window plus the file commands.
 
-- [GPUI Kit 0.11.0 `TESTING.md`](https://docs.rs/crate/gpui-kit/0.11.0/source/TESTING.md)
-- [GPUI Kit 0.11.0 `src/test.rs`](https://docs.rs/crate/gpui-kit/0.11.0/source/src/test.rs)
+```sh
+# named scenes over the bundled Adv360 stock keymap
+target/debug/keyloom --list-scenes
+# welcome board finder modifiers quick replace guide close-prompt
 
-The Kit guide also describes an opt-in `rendering` test that calls GPUI's offscreen renderer (`HeadlessAppContext`, `Window::render_to_image`). That target needs Metal on macOS or a Vulkan adapter such as lavapipe on Linux. The pinned platform has no Windows headless renderer. Those images depend on fonts and the GPU, and the target is excluded from a normal `cargo test` (`test = false`).
+# render a scene to a PNG and dump its element tree
+target/debug/keyloom --scene board --snap /tmp/board.png --tree /tmp/board.json --scale 1
+
+# scripted input proof on a temp copy of stock.keymap
+target/debug/keyloom --script /tmp/script.json --tree /tmp/tree.json \
+  --tree-at 'mark:selected+0.05,mark:typed+0.05' --snap /tmp/scripted.png --scale 1 \
+  /tmp/keyloom-copy/stock.keymap
+```
+
+`script/rune_smoke.sh` builds `keyloom` if needed, runs all 8 scenes at 1240×760 RGBA, checks them with the stdlib-only `script/rune_smoke_check.py` (PNG signature/IHDR, unique colours, non-background share, gray standard deviation, tree element roles/labels/text/focus/inert/warnings), then runs a scripted select → type `&kp Q` → save → switch layer → undo proof on a temp copy of the stock keymap. It checks the per-mark trees and disk bytes (save splices one binding, undo does not write) and that the fixture sha256 is unchanged. No display or Xvfb is used. `tests/rune_smoke.rs` asserts the same binary behavior from `cargo test`.
 
 ## What `script/test.sh` covers
 
 | Area | How |
 | --- | --- |
 | Parse and splice | Round-trip of the fixtures, `proptest` splices, truncated prefixes, arbitrary bytes, and one-byte mutations of stock and mouse |
-| Editor | `#[gpui_kit::test]` opens a temp copy of the stock keymap, checks the element tree (`key-0`, `key-75`, status role, Undo/Redo/Save), selects a key, types a search, presses Enter, undoes, redoes, and saves. Assertions read the entity and the file bytes. The `PressEnter` event is delivered after that window update returns, so the test calls `run_until_parked` before it reads the new binding |
+| Editor | `keyloom-rune` integration suites drive `Runtime<Keyloom>`: parity 01–04 (24 ported tests), board, toolbar, layers, close modal, finder, fields, modifiers, quick, replace, machine guide, keyboard/focus, IME fields, parity gap suites, and the smoke/scene suite |
+| Binary smoke | `keyloom` runs `--list-scenes`, 8 `--scene` PNG/tree snapshots, scripted select/type/save/layer/undo, and the dirty-close modal scripts |
 | CLI | `insta` snapshots of inspect/get/set/diff/render JSON, plus a property test that `set`, `diff`, and `validate` agree with `KeymapFile` on stock and mouse |
 | Render | Golden SVG of stock and mouse, and a checksum of the matching PNG. `keyloom render` draws those pictures in software; it does not ask the GPU |
 | Skill | `skills/keyloom/SKILL.md` must keep listing the file commands, and those commands run on both Adv360 fixtures |
 
-Linux CI runs that command on `ubuntu-latest` with the GPUI link libraries installed and with `DISPLAY` unset. macOS CI runs the same command so the editor links and the suite executes against AppKit. The interaction tests do not need Metal. Windows runs the same command and must pass.
+Linux CI runs that command on `ubuntu-latest` with the libraries from `script/linux-gui-deps.sh` installed and with `DISPLAY` unset. macOS CI runs the same command so the editor links and the suite executes against AppKit. Windows runs the same command and must pass. The headless tests do not need Metal, a window server or Xvfb.
 
 ## What this suite does not claim
 
-These need something the headless platform does not provide:
-
-- **Pixels of the live GPUI window.** `ElementSnapshot` reads accessibility and geometry. It does not read the framebuffer, child text that was not stored as an accessible label, or an ancestor's opacity. GPUI's offscreen image path needs Metal or WGPU/Vulkan and a pinned font, and it is not part of `script/test.sh`. `script/smoke.sh` launches the production binary under Xvfb, takes a screenshot with ImageMagick, and counts keycap-colored pixels. That is the display-server check. It is a separate CI job.
-- **A real input method.** `window.input` types committed characters. `window.press("enter")` is a key binding. Neither one drives OS composition or marked text. The search field reads its value while rendering; an uncommitted preedit is outside this harness.
-- **The operating system's window.** Title-bar traffic lights, the window manager, screen readers, the system clipboard, and global shortcuts are outside `TestAppContext`. A status role and label in the element tree are the accessibility properties GPUI recorded, which is not a VoiceOver or NVDA pass.
-- **The production binary's bytes.** `test-support` registers elements for the harness, so the test build is not the release build. Smoke is the check that uses the normal binary, and it only checks that keycaps were painted.
+- **Real OS input methods.** Headless `Runtime::ime` proves composition routing in Rune's text layer. It does not drive macOS `NSTextInputClient`, Windows IMM32 or Wayland `text-input-v3`, dead keys, candidate windows, reconversion, or the native OS clipboard. Those need a real keyboard and OS input method on each platform (tracked follow-up issue).
+- **Native window chrome and accessibility bridges.** The element tree records roles, labels and focus; it is not a VoiceOver, Narrator or Orca pass, a title-bar/window-manager test, or a global-shortcut test. A real launch has been checked on macOS (process alive, no errors), but native accessibility APIs and Windows/Linux live-window verification are tracked follow-ups.
+- **Live-window pixels and pointer visuals.** Headless scene snapshots are deterministic offscreen 1240×760 RGBA images checked structurally (colours, coverage, contrast) — they are not a pixel-perfect comparison against the old GPUI window. Real pointer hover/cursor pixels and live resize behavior are visual-only checks.
+- **Release builds with tooling.** Release builds leave Rune's tooling off. The binary smoke uses the debug/`ci` profile, which enables Rune's `devtools` flag table; the release binary is checked for `--version`, the `validate` CLI path, and a brief launch.
 - **ZMK Studio, flashing, and firmware builds.** Those commands are not in this tree. The skill tells an agent to stop.
 - **Coverage-guided fuzzing on every pull request.** `script/test.sh` runs a bounded `proptest` and the truncated-prefix walk. The weekly `fuzz / fuzz parse` workflow runs `cargo fuzz` for two minutes on a nightly toolchain. That job is not required for a pull request.
 
-`gpui_platform::headless()` can run an app with no display, and on Linux its renderer still wants a Vulkan adapter. Keyloom's editor tests use the Kit test platform instead, so they do not take that path.
+`script/rune_smoke.sh` also runs in the `smoke nightly` workflow on a schedule and by manual dispatch only, not on pull requests.

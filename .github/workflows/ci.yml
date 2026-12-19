@@ -47,9 +47,7 @@ jobs:
       - name: fmt
         run: cargo fmt --all --check
       - name: clippy
-        run: |
-          cargo clippy --profile ci --workspace --all-targets -- -D warnings
-          cargo clippy --profile ci --workspace --all-targets --features keyloom/test-support -- -D warnings
+        run: cargo clippy --profile ci --workspace --all-targets -- -D warnings
       - name: cargo deny
         run: cargo deny check
       - name: unused dependencies
@@ -169,22 +167,10 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           gui: "smoke"
-      - name: Build and capture the window
+      - name: Headless Rune smoke
         run: |
           cargo build --profile ci -p keyloom
-          mkdir -p "$RUNNER_TEMP/keymap"
-          cp fixtures/adv360/mouse.keymap "$RUNNER_TEMP/keymap/adv360.keymap"
-          cp fixtures/adv360/info.json "$RUNNER_TEMP/keymap/info.json"
-          xvfb-run -a -s '-screen 0 1400x900x24' \
-            script/smoke.sh "$RUNNER_TEMP/keymap/adv360.keymap" smoke.png target/ci/keyloom
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: smoke-screenshot
-          path: |
-            smoke.png
-            smoke.png.log
-          if-no-files-found: warn
+          KEYLOOM_BIN=target/ci/keyloom bash script/rune_smoke.sh
 
   firmware-build:
     name: firmware-build

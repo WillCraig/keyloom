@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 mkdir -p target
-cargo llvm-cov --profile ci --workspace --all-targets --features keyloom/test-support \
+cargo llvm-cov --profile ci --workspace --all-targets \
   --json --output-path target/cov.json
 # `report` does not reuse the profile from the command above. Without
 # `--profile ci` it looks for objects under target/llvm-cov-target/debug.

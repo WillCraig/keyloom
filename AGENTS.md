@@ -1,6 +1,6 @@
 # Agents
 
-Keyloom is a ZMK `.keymap` editor. The bytes of the file are the source of truth. The window and the CLI share `crates/keyloom-keymap`. Bare `keyloom` opens the window and asks for a keymap path. A path with no subcommand opens that file. Both wait for a display. Agents pass a subcommand and use `skills/keyloom/SKILL.md`.
+Keyloom is a ZMK `.keymap` editor. The bytes of the file are the source of truth. The window and the CLI share `crates/keyloom-keymap`. The desktop UI is built on Rune (`crates/keyloom-rune`), linked into the default `keyloom` binary (`crates/keyloom`). Bare `keyloom` opens the Rune window and asks for a keymap path. A path with no subcommand opens that file. Both wait for a display. Agents pass a subcommand and use `skills/keyloom/SKILL.md`.
 
 ## Inner loop
 
@@ -10,7 +10,7 @@ From a clean checkout, after `script/linux-gui-deps.sh` on Linux:
 bash script/test.sh
 ```
 
-That is the whole headless suite: parser round-trips, bounded fuzz, CLI snapshots, render goldens, `set`/`diff`/`validate` properties on `fixtures/adv360/stock.keymap` and `fixtures/adv360/mouse.keymap`, the skill's commands, and the GPUI editor flow (open, select, search, Enter, undo, redo, save). It unsets `DISPLAY` and does not start Xvfb.
+That is the whole headless suite: parser round-trips, bounded fuzz, CLI snapshots, render goldens, `set`/`diff`/`validate` properties on `fixtures/adv360/stock.keymap` and `fixtures/adv360/mouse.keymap`, the skill's commands, the Rune editor flow and parity suites (open, select, search, Enter, undo, redo, save, layers, modifiers, quick layouts, replace, IME fields, close prompt), and the headless `keyloom` binary smoke tests. It unsets `DISPLAY` and does not start Xvfb.
 
 Narrow it while iterating:
 
@@ -31,16 +31,19 @@ Before sending a change, also run fmt and clippy:
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy --workspace --all-targets --features keyloom/test-support -- -D warnings
 ```
 
-`bash script/coverage.sh` checks the `keyloom-keymap` line-coverage floor in `coverage-floor.txt`. Pull requests run lint, `script/test.sh`, coverage, and the Xvfb smoke job on GitHub-hosted runners. Do not add a self-hosted runner. Do not rename the `ci / test` jobs; branch protection uses those names.
+`bash script/coverage.sh` checks the `keyloom-keymap` line-coverage floor in `coverage-floor.txt`. Pull requests run lint, `script/test.sh`, coverage, and the headless Rune smoke job (`script/rune_smoke.sh`) on GitHub-hosted runners. The `smoke nightly` workflow runs the same headless smoke on a schedule and by manual dispatch only, not on pull requests. Do not add a self-hosted runner. Do not rename the `ci / test` or `ci / smoke` jobs; branch protection uses those names.
 
 ## What a failure means
 
-A GPUI test failure is an editor behavior failure. The test platform clicks, types, and reads the element tree (`label`, `value`, `role`, `bounds`). It does not look at pixels. A golden failure in `render_golden` means `keyloom render` changed the SVG or the PNG checksum. A property failure names the shrunk keymap edit. `script/smoke.sh` is separate: it needs Xvfb, a window manager, and a screenshot of the real binary.
+A Rune editor test failure in `crates/keyloom-rune` is an editor behavior failure. The headless harness clicks, types, and reads the element tree (`label`/accessible name, `value`, `role`, `text`, `bounds`, `focused`) through Rune's `Runtime<Keyloom>`; it does not open a window or look at pixels. A golden failure in `render_golden` means `keyloom render` changed the SVG or the PNG checksum. A property failure names the shrunk keymap edit. `script/rune_smoke.sh` is separate: it runs the real default `keyloom` binary's Rune scenes (`--scene`, `--snap`, `--tree`) and a scripted select/type/save/layer/undo proof (`--script`), checks the PNG/tree with `script/rune_smoke_check.py`, and verifies the fixture hash is unchanged — all without a display or Xvfb.
 
-The limits of this harness, and the GPUI APIs underneath it, are in `docs/headless-testing.md`.
+The limits of this harness, and the real-OS IME/accessibility gaps, are in `docs/headless-testing.md` and `docs/rune-migration/HEADLESS.md`.
+
+## Rune pin (deliberate bumps only)
+
+`crates/keyloom-rune/Cargo.toml` pins Rune to the exact git revision `c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47` (the explicit `version = "0.0.1"` satisfies cargo-deny's wildcard ban and is not a floating requirement). Never bump it implicitly with `cargo update`. A pin bump is a deliberate change: update the rev (and `version` if upstream's manifest version changed), refresh `Cargo.lock`, update `docs/rune-migration/PINS.md` and `THIRD-PARTY.md`, then re-run the full headless gate (`script/test.sh`, fmt, clippy, `cargo deny`, `script/rune_smoke.sh`) and a real launch check on macOS and Linux. The exact policy and commands are in `docs/rune-migration/PINS.md`.
 
 ## Versioning (hard rule)
 
