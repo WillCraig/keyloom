@@ -160,6 +160,7 @@ pub(crate) fn keycode_label(code: &str) -> String {
         return label.to_owned();
     }
     if let Some(rest) = code.strip_prefix('N')
+        && !rest.is_empty()
         && rest.chars().all(|c| c.is_ascii_digit())
     {
         return rest.to_owned();
@@ -224,6 +225,8 @@ mod tests {
     fn labels_adv360_and_mouse_bindings() {
         assert_eq!(key_label("&kp EQUAL"), "=");
         assert_eq!(key_label("&kp N1"), "1");
+        assert_eq!(key_label("&kp N"), "N");
+        assert_eq!(key_label("&kp LS(N)"), "Shift N");
         assert_eq!(key_label("&kp Q"), "Q");
         assert_eq!(key_label("&kp BSPC"), "Bksp");
         assert_eq!(key_label("&mo 2"), "Mo 2");

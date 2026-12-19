@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Headless Rune smoke: scene snapshots/trees plus a scripted edit/save/layer/undo run.
+# Headless Rune smoke for the default `keyloom` binary: scene snapshots/trees
+# plus a scripted edit/save/layer/undo run.
 # Never writes to fixtures/; all runs use a fresh temp copy of the Adv360 kit.
 set -euo pipefail
 
@@ -8,7 +9,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
-bin="${KEYLOOM_RUNE_BIN:-$root/target/debug/keyloom-rune}"
+bin="${KEYLOOM_BIN:-$root/target/debug/keyloom}"
 fixture="$root/fixtures/adv360/stock.keymap"
 info="$root/fixtures/adv360/info.json"
 check="$root/script/rune_smoke_check.py"
@@ -20,16 +21,16 @@ for path in "$fixture" "$info" "$check"; do
   fi
 done
 
-# Build when the binary is missing or older than any keyloom-rune source/manifest.
+# Build when the binary is missing or older than any keyloom source/manifest.
 needs_build=0
 if [[ ! -x "$bin" ]]; then
   needs_build=1
-elif [[ -z "${KEYLOOM_RUNE_BIN:-}" ]] && { [[ "$root/crates/keyloom-rune/Cargo.toml" -nt "$bin" ]] || [[ "$root/crates/keyloom-keymap/Cargo.toml" -nt "$bin" ]] || [[ "$root/Cargo.toml" -nt "$bin" ]] || [[ "$root/Cargo.lock" -nt "$bin" ]] || [[ -n "$(find "$root/crates/keyloom-rune/src" "$root/crates/keyloom-keymap/src" "$root/fixtures/adv360" -type f -newer "$bin" -print -quit)" ]]; }; then
+elif [[ -z "${KEYLOOM_BIN:-}" ]] && { [[ "$root/crates/keyloom/Cargo.toml" -nt "$bin" ]] || [[ "$root/crates/keyloom-rune/Cargo.toml" -nt "$bin" ]] || [[ "$root/crates/keyloom-keymap/Cargo.toml" -nt "$bin" ]] || [[ "$root/Cargo.toml" -nt "$bin" ]] || [[ "$root/Cargo.lock" -nt "$bin" ]] || [[ -n "$(find "$root/crates/keyloom/src" "$root/crates/keyloom-rune/src" "$root/crates/keyloom-keymap/src" "$root/fixtures/adv360" -type f -newer "$bin" -print -quit)" ]]; }; then
   needs_build=1
 fi
 if [[ "$needs_build" == "1" ]]; then
-  echo "rune-smoke: building keyloom-rune ($bin)"
-  (cd "$root" && CARGO_BUILD_JOBS=4 cargo build -p keyloom-rune)
+  echo "rune-smoke: building keyloom ($bin)"
+  (cd "$root" && CARGO_BUILD_JOBS=4 cargo build -p keyloom)
 fi
 if [[ ! -x "$bin" ]]; then
   echo "rune-smoke: FAIL binary is not executable: $bin" >&2
@@ -49,7 +50,7 @@ PY
   fi
 }
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/keyloom-rune-smoke.XXXXXX")"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/keyloom-smoke.XXXXXX")"
 cleanup() {
   rm -rf "$tmp"
 }

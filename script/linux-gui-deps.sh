@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Install the Linux libraries GPUI needs to build and run.
+# Install the Linux libraries the Keyloom desktop app needs to build and run.
 #
-# With no argument this installs everything, including the X11/screenshot
-# stack that script/smoke.sh drives (xvfb, openbox, xdotool, ImageMagick,
-# Vulkan software rendering, PIL). Local development wants the full set.
+# With no argument this installs everything, including the extra runtime
+# graphics packages (Vulkan software rendering and X11 screenshot tooling).
+# Local development wants the full set.
 #
 # `--link-only` installs just the headers/libraries that compiling and
 # linking the workspace (and running its headless tests) need. CI jobs
-# that never open a window use it and skip the xvfb/openbox/screenshot
-# packages; only the smoke job pays for those.
+# that never open a window use it and skip the extra runtime packages;
+# the smoke job installs the full set.
 set -euo pipefail
 
 packages=(

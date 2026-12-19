@@ -1,5 +1,5 @@
-//! S12: headless binary smoke tests (`--list-scenes`, scene snapshots/trees,
-//! and scripted input/disk behavior).
+//! Headless smoke tests of the default `keyloom` binary (`--list-scenes`,
+//! scene snapshots/trees, and scripted input/disk behavior).
 
 use std::collections::HashMap;
 use std::fs;
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
-const BIN: &str = env!("CARGO_BIN_EXE_keyloom-rune");
+const BIN: &str = env!("CARGO_BIN_EXE_keyloom");
 const SCENES: [&str; 8] = [
     "welcome",
     "board",
@@ -116,10 +116,7 @@ fn fixture_info() -> PathBuf {
 }
 
 fn run_bin(args: &[&str]) -> Output {
-    Command::new(BIN)
-        .args(args)
-        .output()
-        .expect("run keyloom-rune")
+    Command::new(BIN).args(args).output().expect("run keyloom")
 }
 
 fn assert_success(output: &Output, what: &str) {

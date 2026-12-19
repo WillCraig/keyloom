@@ -21,7 +21,7 @@ expression: "redact(&stdout, &path)"
         {
           "index": 1,
           "binding": "&kp N",
-          "label": ""
+          "label": "N"
         }
       ]
     }

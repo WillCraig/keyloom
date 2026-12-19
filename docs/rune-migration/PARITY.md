@@ -5,8 +5,9 @@ Audit date: 2026-12-18. Base: `main` at `735130b8ab5bc7d07d0c553c2842ecfe8736c2e
 documentation only; no code changed.
 
 > **Implementation status (2026-12-18):** the Rune implementation
-> (`crates/keyloom-rune`, alongside the untouched GPUI `keyloom` binary until the
-> S13 cutover is approved) is tracked row-by-row in [§9](#9-rune-implementation-status-2026-12-18).
+> (`crates/keyloom-rune`, first added alongside GPUI in PR #76 and then made the
+> default `keyloom` window with GPUI removed in the S13 cutover) is tracked
+> row-by-row in [§9](#9-rune-implementation-status-2026-12-19-cutover).
 > The audit rows in sections 1–8 are preserved as written.
 
 Every line reference below is in the base commit. Paths are relative to the
@@ -352,22 +353,25 @@ entry swap in `lib.rs`/`main.rs`/`cli.rs`.
 - **Disk**: GPUI `target/` is ~2.1 GB for this repo alone; keep one target dir,
   do not clone Rune into the keyloom workspace, and watch shared `/home` space.
 
-## 9. Rune implementation status (2026-12-18)
+## 9. Rune implementation status (updated 2026-12-19 cutover)
 
-Implementation: `crates/keyloom-rune` (new crate/binary `keyloom-rune`) on Rune
-rev `c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47`. GPUI `keyloom` and
-`keyloom-keymap` are untouched and still green; the S13 cutover (K5/K13/K14)
-is intentionally held for Will's approval. Every row below is either `done`
-(implemented and proven by a named passing test, scene, or smoke check on
-Linux headless) or `blocked` (deferred by scope/hardware); no row is missing.
-Test names refer to `crates/keyloom-rune/tests/`; commands and evidence paths
-are in `HEADLESS.md` and the PR body.
+Implementation: `crates/keyloom-rune` (Rune UI library) linked into the default
+`keyloom` binary in `crates/keyloom`, on Rune rev
+`c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47`. PR #76 merged the Rune crate
+alongside GPUI; the S13 cutover PR then made Rune the default, removed GPUI and
+completed K5/K13/K14. Every row below was originally `done` (implemented and
+proven by a named passing test, scene, or smoke check on Linux headless) or
+`blocked` (deferred by scope/hardware); no row is missing. Test names refer to
+`crates/keyloom-rune/tests/` and `crates/keyloom/tests/`; commands and evidence
+paths are in `HEADLESS.md`, `docs/headless-testing.md` and the PR bodies.
 
-Tally: **90 done**, **3 blocked/deferred to S13 cutover** (K5, K13, K14).
-Two of the 90 (J1, J11) are `done (headless)` with a `blocked` real-OS IME
-aspect: macOS NSTextInputClient, Windows IMM32, Wayland text-input-v3, dead
-keys, candidate windows, native clipboard and macOS/Windows builds are not
-verified here (Linux only; upstream macOS/Windows CI unverified).
+Tally: **93 done**, **0 blocked/deferred**. Two rows (J1, J11) are `done
+(headless)` with a tracked real-OS IME follow-up: headless tests prove the
+Rune text layer's composition routing, while macOS NSTextInputClient, Windows
+IMM32, Wayland text-input-v3, dead keys, candidate windows, native clipboard
+and real-OS accessibility are tracked issues, not blockers (Will's 2026-12-19
+cutover defaults). macOS arm64 gate passed on 2026-12-19; Linux cutover gate
+runs next; Windows real launch/IME is deferred to a tracked issue.
 
 | ID | Status | Evidence |
 | --- | --- | --- |
@@ -454,18 +458,26 @@ verified here (Linux only; upstream macOS/Windows CI unverified).
 | K2 | done | done — tests/parity_gaps_state.rs (open parse error, layout parse error, clear/fill error, Undo failed, guide flag no-filename) + existing status tests (open/layout/replace/rename/reject/save/stale/guide failure) across suite |
 | K3 | done | done — empty states across board/finder/quick/replace/layers/guide tests and scenes; note: empty search shows featured picks and no-match hides picks (matches GPUI/catalog, correcting the audit's K3 wording) |
 | K4 | done | done — shell.rs AppSpec single window + on_close_request only; tests/close.rs + parity_03/04 |
-| K5 | blocked | blocked — deferred to S13 cutover (CLI dispatch seam intentionally stays GPUI in this PR; final cutover/merge is Will's) |
+| K5 | done | done — S13 cutover: `crates/keyloom/src/main.rs` routes `Launch::Gui`/`Ask` to `keyloom_rune::run`/`run_ask`; Rune tooling invocations (`--scene`, `--snap`, `--tree`, `--script`, ...) route through `keyloom_rune::tooling` before the CLI parser; CLI unit tests (14) and smoke binary tests pass |
 | K6 | done | done — core cli tests unchanged (14 passed) |
 | K7 | done | done — render goldens unchanged (1 passed) |
-| K8 | done | done (core unchanged) — build.rs/version checks unchanged; keyloom-rune is an internal pre-cutover binary whose `--version` prints its Cargo 0.1.0; S13 must adopt build.rs version output |
+| K8 | done | done — build.rs/version checks unchanged; the default `keyloom` binary reports the git-derived `KEYLOOM_VERSION`/`KEYLOOM_GIT_SHA` on `--version`/`-V`/`version` (the pre-cutover internal `keyloom-rune` binary with its `0.1.0` version was removed). Remaining version-polish follow-up tracked in an issue |
 | K9 | done | done — skill tests unchanged (2 passed) |
 | K10 | done | done — firmware_scenarios example test unchanged (1 passed) |
 | K11 | done | done — fuzz target/mutants workflows unchanged |
-| K12 | done | done — 23 GPUI editor tests + changed_ends ported name-for-name in tests/parity_01..04 (24 tests); 149 Rune tests total incl. ime_fields, parity_gaps_*, smoke; custom close modal replaces GPUI native prompt |
-| K13 | blocked | blocked — Rune headless smoke script+tests done (script/rune_smoke.sh, script/rune_smoke_check.py, tests/smoke.rs); CI `ci / smoke` job stays GPUI+Xvfb until S13 cutover |
-| K14 | blocked | blocked — pinned rev/allow-git/OFL-1.1/THIRD-PARTY/Cargo.lock done; removing gpui-kit/editor.rs/GUI deps/CI/docs is S13 cutover, held for Will |
+| K12 | done | done — 23 GPUI editor tests + changed_ends ported name-for-name in tests/parity_01..04 (24 tests); 149 Rune tests on the migration PR plus the cutover V-2 key-54 test; the binary smoke moved to `crates/keyloom/tests/rune_smoke.rs`; custom close modal replaces GPUI native prompt (tracked issue) |
+| K13 | done | done — S13 cutover: `script/rune_smoke.sh` + `script/rune_smoke_check.py` + `crates/keyloom/tests/rune_smoke.rs` run the default `keyloom` binary headlessly; `ci / smoke` job name kept and now runs the Rune smoke; `smoke nightly` workflow runs schedule + workflow_dispatch only (not PRs); old Xvfb `script/smoke.sh`/`smoke_check.py` deleted |
+| K14 | done | done — S13 cutover: `gpui-kit`/`gpui-pre*` dependencies and lock entries removed, `crates/keyloom/src/editor.rs` deleted (3,462 lines; git history is the fallback), `test-support` feature removed, `Cargo.lock` regenerated, `deny.toml` kept strict (`allow-git` Rune + OFL-1.1), `THIRD-PARTY.md`, `script/test.sh`, `script/coverage.sh`, CI workflows, README/AGENTS/ROADMAP/headless docs updated; `keyloom-keymap` core untouched |
 
 ### Known deviations / notes recorded during verification
+
+Will accepted the Rune UI deviations below (2026-12-19 defaults) and they are
+tracked in follow-up issues filed with the cutover PR (custom close modal,
+click-only layer tabs, wrapping toolbar, bounded previews, real IME, native
+accessibility, V-1 rotated-thumb overlaps, Windows deferral, and version
+reporting). V-2 (blank `&kp N` / key-54 legend) was fixed in the cutover with
+tests (`keyloom-keymap/src/label.rs`, `keyloom-rune/tests/board.rs`);
+`keyloom-keymap/src/label.rs` no longer treats `"N"` as an empty digit suffix.
 
 - **Close prompt modal (A9):** custom Rune dialog (`close-prompt`) replaces
   GPUI's native warning prompt; button order matches (`Discard` then
@@ -490,6 +502,14 @@ verified here (Linux only; upstream macOS/Windows CI unverified).
 - **`Redo failed:` branch (I3):** implemented in state.rs; unreachable via the
   public `EditHistory` API because only parseable snapshots enter the redo
   stack (`Undo failed:` is tested with a seeded bad snapshot).
-- **`keyloom-rune --version` (K8):** prints the internal crate version
-  (`keyloom-rune 0.1.0`), not the git-derived `keyloom` version; S13 must
-  adopt `build.rs`'s `KEYLOOM_VERSION` contract when the binary takes over.
+- **`keyloom-rune --version` (K8):** the pre-cutover internal binary printed
+  its crate version (`keyloom-rune 0.1.0`). The S13 cutover removed that binary
+  and made the default `keyloom` binary report `build.rs`'s git-derived
+  `KEYLOOM_VERSION`/`KEYLOOM_GIT_SHA` on `--version`/`-V`/`version`; version
+  reporting parity is tracked in a follow-up issue for regression coverage.
+- **V-2 fixed:** `keycode_label("N")` returned `""` because `strip_prefix('N')`
+  left an empty suffix and `all(is_ascii_digit)` was vacuously true. It now
+  requires a non-empty digit suffix, so `&kp N` shows `N` and speaks `N`
+  (`key_label("&kp N") == "N"`, key-54 board test).
+- **V-1 deferred:** rotated thumb keycap overlap remains a visual polish issue
+  tracked in the cutover follow-up issues (not a cutover blocker).

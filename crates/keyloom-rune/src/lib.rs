@@ -1,9 +1,10 @@
-//! Keyloom's keymap editor on Rune (alongside the GPUI implementation until cutover).
+//! Keyloom's keymap editor on Rune.
 //!
-//! `crates/keyloom-rune` is the new implementation from the audit's slice list
-//! (docs/rune-migration/PARITY.md). It owns no file-format logic: all parsing,
-//! splicing and saving goes through `keyloom-keymap`. GPUI stays the default
-//! `keyloom` binary until the S13 cutover is approved.
+//! `crates/keyloom-rune` is the Rune UI library: the window state machine,
+//! views, scenes and headless entry points. `crates/keyloom` is the default
+//! `keyloom` binary, sharing the file-command CLI and `build.rs` version with
+//! this window. It owns no file-format logic: all parsing, splicing and saving
+//! goes through `keyloom-keymap`.
 
 #![forbid(unsafe_code)]
 
@@ -22,6 +23,7 @@ pub mod shell;
 pub mod state;
 pub mod theme;
 pub mod toolbar;
+pub mod tooling;
 pub mod welcome;
 
 pub use shell::{app, app_with_editor, run, run_ask, spec};

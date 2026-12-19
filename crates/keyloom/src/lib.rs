@@ -1,5 +1,4 @@
 mod cli;
-mod editor;
 mod picture;
 
 /// The git-derived `MAJOR.MINOR.PATCH` for this build.
@@ -10,4 +9,4 @@ mod picture;
 pub const VERSION: &str = env!("KEYLOOM_VERSION");
 
 pub use cli::{Launch, launch};
-pub use editor::{run, run_ask};
+pub use keyloom_rune::{run, run_ask};

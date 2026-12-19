@@ -1,48 +1,51 @@
 # Headless testing the Rune Keyloom window
 
-Audit date: 2026-12-18. Applies to `crates/keyloom-rune` on the pinned Rune rev
-`c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47` (see `PINS.md`). The GPUI editor
-stays the shipped `keyloom` binary until the S13 cutover; `keyloom-rune` is the
-new implementation alongside it.
+Audit date: 2026-12-18; cutover update 2026-12-19. Applies to the Rune editor
+in `crates/keyloom-rune` on the pinned Rune rev
+`c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47` (see `PINS.md`). The default
+`keyloom` binary (`crates/keyloom`) is the Rune editor; GPUI was removed in the
+S13 cutover.
 
 ## Commands
 
 All gates run locally without a display server or Xvfb:
 
 ```sh
-# whole workspace: keyloom-keymap (81), GPUI keyloom (46), Rune keyloom-rune
+# whole workspace: keyloom-keymap, keyloom (CLI + binary smoke), keyloom-rune
 CARGO_BUILD_JOBS=4 bash script/test.sh
 
-# Rune crate only (unit + all integration test binaries)
+# Rune crate only (integration test binaries)
 CARGO_BUILD_JOBS=4 cargo test -p keyloom-rune --all-targets
 
 # lint gates
 cargo fmt --all --check
 CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets -- -D warnings
-CARGO_BUILD_JOBS=4 cargo clippy --workspace --all-targets --features keyloom/test-support -- -D warnings
+cargo deny check
 
-# headless binary scenes + scripted input proof (real binary, no display)
+# headless binary scenes + scripted input proof (real default binary, no display)
 bash script/rune_smoke.sh
 ```
 
-## Rune tooling used by `keyloom-rune`
+## Rune tooling used by the default `keyloom` binary
 
-Debug builds with default Rune features expose `--snap`, `--tree`, `--script`,
-`--scene`, `--list-scenes`, `--at`, `--size`, `--scale`, `--fps`. Release builds
-need Rune's `tooling` feature for the same flags; the default release build is
-the real desktop window with no tooling.
+Debug and CI builds with Rune's default features expose `--snap`, `--tree`,
+`--script`, `--scene`, `--list-scenes`, `--at`, `--size`, `--scale`, `--fps`.
+`crates/keyloom-rune/src/tooling.rs` detects these flags before the file-command
+parser so the Rune runtime consumes them. Release builds do not enable Rune's
+`tooling` feature: the flag table is empty, and the default release build is
+the real desktop window plus the file commands with no tooling.
 
 ```sh
 # list the named scenes
-target/debug/keyloom-rune --list-scenes
+target/debug/keyloom --list-scenes
 # welcome board finder modifiers quick replace guide close-prompt
 
 # render a scene to a PNG and dump its element tree
-target/debug/keyloom-rune --scene board --snap /tmp/board.png --tree /tmp/board.json --scale 1
+target/debug/keyloom --scene board --snap /tmp/board.png --tree /tmp/board.json --scale 1
 
 # open a keymap (never the real fixture if the script saves: use a temp copy
 # with a sibling info.json and the bundled layout beside it)
-target/debug/keyloom-rune --script /tmp/script.json --tree /tmp/tree.json \
+target/debug/keyloom --script /tmp/script.json --tree /tmp/tree.json \
   --tree-at 'mark:selected+0.05,mark:typed+0.05,mark:saved+0.05,mark:layer1+0.05,mark:undone+0.05' \
   --snap /tmp/scripted.png --scale 1 /tmp/keyloom-copy/stock.keymap
 ```
@@ -65,9 +68,9 @@ inert, viewport, warnings).
 
 ## Scripted input proof (verified)
 
-`script/rune_smoke.sh` writes this script into a temp directory, runs it on a
-temp copy of the stock keymap (never the fixture), and checks the per-mark tree
-dumps and disk bytes:
+`script/rune_smoke.sh` writes this script into a temp directory, runs the
+default `keyloom` binary on a temp copy of the stock keymap (never the fixture),
+and checks the per-mark tree dumps and disk bytes:
 
 ```json
 {
@@ -101,15 +104,15 @@ On disk the temp copy changes from 5155 to 5151 bytes: the `EQUAL` token of
 the first base key at byte 733 (the first differing byte; `&kp EQUAL` starts at
 byte 729) becomes `Q`, and Undo does not write. The fixture
 `fixtures/adv360/stock.keymap` keeps its sha256. A second scripted test in
-`tests/smoke.rs` covers the dirty Close button modal (`close-prompt`,
+`crates/keyloom/tests/rune_smoke.rs` covers the dirty Close button modal (`close-prompt`,
 `close-keep`) and Keep-open dismissal on the real binary; the Discard latch,
 Escape, and click-outside dismissal are covered headlessly in
 `tests/close.rs`.
 
 ## Headless test harness (`tests/`)
 
-`tests/support/mod.rs` wraps Rune's public `Runtime` API in the vocabulary of
-the old GPUI harness: `click(id)` → `rt.click`, typing → `Key::Text` per
+`crates/keyloom-rune/tests/support/mod.rs` wraps Rune's public `Runtime` API in
+the vocabulary of the original editor harness: `click(id)` → `rt.click`, typing → `Key::Text` per
 character, `press(Key::Enter/Backspace)`, `replace_field`, `field_value`,
 `label(id)` → `ElementInfo.accessible_name`/`label`, `rect(id)` →
 `ElementInfo.rect`, `focused_key()` → `rt.presented_focus_key()`, plus temp
@@ -118,8 +121,8 @@ Text fields are edited through the real focused `TextEdit`; values are read
 from state (`field_value`) and the rendered element tree (`--tree` / element
 `text` in smoke tests).
 
-The 23 `#[gpui_kit::test]` editor tests plus the plain `changed_ends` test are
-ported name-for-name in `tests/parity_01_editing.rs`,
+The 23 original editor tests plus the plain `changed_ends` test were ported
+name-for-name in `tests/parity_01_editing.rs`,
 `tests/parity_02_layers_errors.rs`, `tests/parity_03_welcome_board.rs`, and
 `tests/parity_04_replace_keyboard.rs`. Focus is checked with
 `presented_focus_key()` and `ElementInfo.focused`; the GPUI native
@@ -151,7 +154,7 @@ Headless tests can drive a real `TextEdit` composition through
   board Left/Right/Ctrl-Z do not fire while any field is focused.
 
 What headless tests **cannot** prove, and therefore needs a real keyboard and
-OS input method before the S13 cutover:
+OS input method (tracked follow-up; not a cutover blocker per Will's default):
 
 - Actual OS IME bridges: macOS `NSTextInputClient`, Windows IMM32, Wayland
   `text-input-v3`, dead keys, candidate windows, reconversion, and the native

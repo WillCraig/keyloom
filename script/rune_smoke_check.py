@@ -473,7 +473,7 @@ def default_fixture() -> Path:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Check keyloom-rune smoke snapshots and trees")
+    parser = argparse.ArgumentParser(description="Check keyloom smoke snapshots and trees")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--scene-check", type=Path, metavar="DIR", help="check 8 scene PNG+tree pairs in DIR")
     group.add_argument("--script-check", type=Path, metavar="DIR", help="check scripted run outputs in DIR")
