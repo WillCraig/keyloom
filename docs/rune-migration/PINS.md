@@ -4,7 +4,7 @@
 
 - Dependency:
   ```toml
-  rune = { git = "https://github.com/anomalyco/rune", rev = "c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47" }
+  rune = { git = "https://github.com/anomalyco/rune", rev = "c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47", version = "0.0.1" }
   ```
   in `crates/keyloom-rune/Cargo.toml`.
 - Repository: <https://github.com/anomalyco/rune> (default branch `dev`, no tags
