@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -367,7 +368,9 @@ jobs:
 
   release:
     name: release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Release builds are tag/dispatch only: never run them on main pushes or PRs.
+    # Pushing a v* tag runs release.yml directly; workflow_dispatch builds on demand.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     needs: tag
     permissions:
       contents: write
