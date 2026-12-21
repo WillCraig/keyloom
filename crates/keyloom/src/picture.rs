@@ -1,8 +1,8 @@
 //! A static picture of each keymap layer.
 //!
-//! Keycaps are upright rectangles at the rotated center from `info.json`,
-//! the same placement the window uses. SVG carries the legend as text.
-//! PNG is the same rectangles, for a file a browser or an agent can open.
+//! Keycaps turn with the layout rotation from `info.json`, the same placement
+//! the window uses; legends stay upright. SVG carries the legend as text.
+//! PNG is the same shapes, for a file a browser or an agent can open.
 
 use std::fmt::Write as _;
 
@@ -25,6 +25,7 @@ struct KeyBox {
     y: i32,
     w: i32,
     h: i32,
+    rotation_deg: f32,
     label: String,
 }
 
@@ -100,11 +101,14 @@ fn placed_keys(
         };
         let key = &layout.keys()[index];
         let label = keymap.binding(layer, index).map_or_default(key_label);
+        let width = (key.w * UNIT - GAP).max(1.0);
+        let height = (key.h * UNIT - GAP).max(1.0);
         boxes.push(KeyBox {
-            x: snap_i32(PAD + (center_x - key.w / 2.0) * UNIT),
-            y: top + snap_i32((center_y - key.h / 2.0) * UNIT),
-            w: snap_i32((key.w * UNIT - GAP).max(1.0)),
-            h: snap_i32((key.h * UNIT - GAP).max(1.0)),
+            x: snap_i32(PAD + center_x * UNIT - width / 2.0),
+            y: top + snap_i32(center_y * UNIT - height / 2.0),
+            w: snap_i32(width),
+            h: snap_i32(height),
+            rotation_deg: key.rotation_deg,
             label,
         });
     }
@@ -128,6 +132,7 @@ fn grid_keys(keymap: &KeymapFile, layer: usize, top: i32) -> (i32, i32, Vec<KeyB
             y: top + snap_i32(f32_from_usize(row) * CELL),
             w: snap_i32(CELL - GAP),
             h: snap_i32(CELL - GAP),
+            rotation_deg: 0.0,
             label,
         });
     }
@@ -156,20 +161,42 @@ fn to_svg(canvas: &Canvas) -> String {
         );
     }
     for key in &canvas.keys {
-        let _ = writeln!(
-            svg,
-            "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"4\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>",
-            x = key.x,
-            y = key.y,
-            w = key.w,
-            h = key.h,
-            r = KEY[0],
-            g = KEY[1],
-            b = KEY[2],
-        );
+        let center_x = key.x + key.w / 2;
+        let center_y = key.y + key.h / 2;
+        if key.rotation_deg == 0.0 {
+            let _ = writeln!(
+                svg,
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"4\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>",
+                x = key.x,
+                y = key.y,
+                w = key.w,
+                h = key.h,
+                r = KEY[0],
+                g = KEY[1],
+                b = KEY[2],
+            );
+        } else {
+            let _ = writeln!(
+                svg,
+                "<g transform=\"rotate({deg} {center_x} {center_y})\">",
+                deg = key.rotation_deg,
+            );
+            let _ = writeln!(
+                svg,
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"4\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>",
+                x = key.x,
+                y = key.y,
+                w = key.w,
+                h = key.h,
+                r = KEY[0],
+                g = KEY[1],
+                b = KEY[2],
+            );
+            svg.push_str("</g>\n");
+        }
         if !key.label.is_empty() {
-            let tx = key.x + key.w / 2;
-            let ty = key.y + key.h / 2 + 4;
+            let tx = center_x;
+            let ty = center_y + 4;
             let _ = writeln!(
                 svg,
                 "<text x=\"{tx}\" y=\"{ty}\" fill=\"{INK}\" font-family=\"sans-serif\" font-size=\"11\" text-anchor=\"middle\">{text}</text>",
@@ -201,8 +228,15 @@ fn to_png(canvas: &Canvas) -> Result<Vec<u8>, String> {
     let mut pixels = vec![0_u8; usize_from_u32(width) * usize_from_u32(height) * 3];
     fill(&mut pixels, CANVAS);
     for key in &canvas.keys {
+        paint_key(&mut pixels, width, height, key, KEY);
+    }
+    encode_png(width, height, &pixels)
+}
+
+fn paint_key(pixels: &mut [u8], width: u32, height: u32, key: &KeyBox, color: [u8; 3]) {
+    if key.rotation_deg == 0.0 {
         paint(
-            &mut pixels,
+            pixels,
             width,
             height,
             Rect {
@@ -211,10 +245,45 @@ fn to_png(canvas: &Canvas) -> Result<Vec<u8>, String> {
                 w: key.w,
                 h: key.h,
             },
-            KEY,
+            color,
         );
+        return;
     }
-    encode_png(width, height, &pixels)
+    paint_turned(pixels, width, height, key, color);
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn paint_turned(pixels: &mut [u8], width: u32, height: u32, key: &KeyBox, color: [u8; 3]) {
+    if key.w <= 0 || key.h <= 0 {
+        return;
+    }
+    let cx = key.x as f32 + key.w as f32 / 2.0;
+    let cy = key.y as f32 + key.h as f32 / 2.0;
+    let half_w = key.w as f32 / 2.0;
+    let half_h = key.h as f32 / 2.0;
+    let (sin, cos) = key.rotation_deg.to_radians().sin_cos();
+    let reach_x = cos.abs().mul_add(half_w, sin.abs() * half_h);
+    let reach_y = sin.abs().mul_add(half_w, cos.abs() * half_h);
+    let x0 = ((cx - reach_x).floor() as i32).max(0);
+    let y0 = ((cy - reach_y).floor() as i32).max(0);
+    let x1 = ((cx + reach_x).ceil() as i32).min(i32_edge(width));
+    let y1 = ((cy + reach_y).ceil() as i32).min(i32_edge(height));
+    let stride = usize_from_u32(width);
+    for row in y0..y1 {
+        let dy = row as f32 + 0.5 - cy;
+        for column in x0..x1 {
+            let dx = column as f32 + 0.5 - cx;
+            let local_x = cos.mul_add(dx, sin * dy);
+            let local_y = cos.mul_add(dy, -sin * dx);
+            if local_x.abs() > half_w || local_y.abs() > half_h {
+                continue;
+            }
+            let offset = (usize_from_i32(row) * stride + usize_from_i32(column)) * 3;
+            if let Some(pixel) = pixels.get_mut(offset..offset + 3) {
+                pixel.copy_from_slice(&color);
+            }
+        }
+    }
 }
 
 fn fill(pixels: &mut [u8], color: [u8; 3]) {
@@ -396,6 +465,30 @@ mod tests {
         assert!(picture.svg.contains(">Q</text>"));
         assert!(picture.svg.contains("#2a2833"));
         assert!(picture.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let (width, height, pixels) = stored_inflate(&picture.png).expect("png");
+        assert_eq!((width, height), (picture.width, picture.height));
+        let painted = pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|pixel| **pixel == [0x2a, 0x28, 0x33])
+            .count();
+        assert!(painted > 20, "key pixels {painted}");
+    }
+
+    #[test]
+    fn rotated_key_turns_its_box_but_keeps_the_legend_upright() {
+        let keymap = KeymapFile::parse(
+            "/ { keymap { compatible = \"zmk,keymap\"; base { bindings = < &kp Q >; }; }; };",
+        )
+        .expect("parse");
+        let layout = PhysicalLayout::parse(
+            r#"{"layouts":{"LAYOUT":{"layout":[{"label":"Q","x":1,"y":1,"w":1,"h":1,"r":20,"rx":1.5,"ry":1.5}]}}}"#,
+        )
+        .expect("layout");
+        let picture = draw(&keymap, Some(&layout)).expect("draw");
+        assert!(picture.svg.contains("rotate(20 "), "{}", picture.svg);
+        assert!(picture.svg.contains(">Q</text>"));
         let (width, height, pixels) = stored_inflate(&picture.png).expect("png");
         assert_eq!((width, height), (picture.width, picture.height));
         let painted = pixels

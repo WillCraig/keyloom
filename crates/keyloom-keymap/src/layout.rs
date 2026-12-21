@@ -73,6 +73,25 @@ impl PhysicalLayout {
         ))
     }
 
+    /// Corners in key units of the key's rotated physical rectangle, in order:
+    /// top-left, top-right, bottom-right, bottom-left in the unrotated key frame,
+    /// carried through the KLE rotation around `(origin_x, origin_y)`.
+    #[must_use]
+    pub fn key_corners(&self, index: usize) -> Option<[(f32, f32); 4]> {
+        let key = self.keys.get(index)?;
+        let corners = [
+            (key.x, key.y),
+            (key.x + key.w, key.y),
+            (key.x + key.w, key.y + key.h),
+            (key.x, key.y + key.h),
+        ];
+        Some(
+            corners.map(|corner| {
+                rotate_clockwise(corner, (key.origin_x, key.origin_y), key.rotation_deg)
+            }),
+        )
+    }
+
     /// The key under a point in key units. Overlapping thumbs pick the key
     /// whose center is closer to the point.
     #[must_use]
@@ -105,15 +124,11 @@ impl PhysicalLayout {
     pub fn extent(&self) -> (f32, f32) {
         let mut max_x = 0.0_f32;
         let mut max_y = 0.0_f32;
-        for key in &self.keys {
-            for corner in [
-                (key.x, key.y),
-                (key.x + key.w, key.y),
-                (key.x, key.y + key.h),
-                (key.x + key.w, key.y + key.h),
-            ] {
-                let point =
-                    rotate_clockwise(corner, (key.origin_x, key.origin_y), key.rotation_deg);
+        for index in 0..self.keys.len() {
+            let Some(corners) = self.key_corners(index) else {
+                continue;
+            };
+            for point in corners {
                 max_x = max_x.max(point.0);
                 max_y = max_y.max(point.1);
             }
@@ -126,6 +141,8 @@ fn nonzero(value: f32, fallback: f32) -> f32 {
     if value == 0.0 { fallback } else { value }
 }
 
+/// KLE/KLF rotation: positive degrees turn clockwise on screen, where Y grows
+/// downward (the same direction CSS/SVG `rotate()` uses).
 fn rotate_clockwise(point: (f32, f32), origin: (f32, f32), degrees: f32) -> (f32, f32) {
     if degrees == 0.0 {
         return point;
@@ -135,8 +152,8 @@ fn rotate_clockwise(point: (f32, f32), origin: (f32, f32), degrees: f32) -> (f32
     let dx = point.0 - origin.0;
     let dy = point.1 - origin.1;
     (
-        origin.0 + cos * dx + sin * dy,
-        origin.1 - sin * dx + cos * dy,
+        origin.0 + cos * dx - sin * dy,
+        origin.1 + sin * dx + cos * dy,
     )
 }
 
@@ -169,7 +186,7 @@ struct RawKey {
 
 #[cfg(test)]
 mod tests {
-    use super::PhysicalLayout;
+    use super::{PhysicalLayout, rotate_clockwise};
 
     #[test]
     fn rotated_thumb_center_stays_on_that_key() {
@@ -184,13 +201,92 @@ mod tests {
         let key = &layout.keys()[index];
         assert!((key.rotation_deg - 15.0).abs() < f32::EPSILON);
         let center = layout.key_center(index).unwrap();
-        assert!((center.0 - 7.311).abs() < 0.01, "x {}", center.0);
-        assert!((center.1 - 3.965).abs() < 0.01, "y {}", center.1);
+        // KLE positive rotation is clockwise on screen (Y down). The left thumb
+        // cluster hangs below the main rows; it must not tilt upward into them.
+        assert!((center.0 - 7.052).abs() < 0.01, "x {}", center.0);
+        assert!((center.1 - 5.001).abs() < 0.01, "y {}", center.1);
         assert_eq!(layout.hit_test(center.0, center.1), Some(index));
         for (other, _) in layout.keys().iter().enumerate() {
             let point = layout.key_center(other).unwrap();
             assert_eq!(layout.hit_test(point.0, point.1), Some(other));
         }
         assert_eq!(layout.hit_test(-1.0, -1.0), None);
+
+        // A point inside the rotated shape but outside its upright bounding box
+        // still hits the rotated thumb.
+        let rotated = rotate_clockwise(
+            (key.x + key.w - 0.05, key.y + 0.1),
+            (key.origin_x, key.origin_y),
+            key.rotation_deg,
+        );
+        assert_eq!(layout.hit_test(rotated.0, rotated.1), Some(index));
+    }
+
+    #[test]
+    fn adv360_rotated_thumbs_do_not_overlap() {
+        let json = include_str!("../../../fixtures/adv360/info.json");
+        let layout = PhysicalLayout::parse(json).unwrap();
+        let corners: Vec<[(f32, f32); 4]> = (0..layout.len())
+            .map(|index| layout.key_corners(index).unwrap())
+            .collect();
+        for (a, first) in corners.iter().enumerate() {
+            for (b, second) in corners.iter().enumerate().skip(a + 1) {
+                assert!(
+                    !polygons_overlap(first, second),
+                    "key {a} ({}) overlaps key {b} ({})",
+                    layout.keys()[a].legend,
+                    layout.keys()[b].legend
+                );
+            }
+        }
+
+        // The two inner thumb keys (End and PgDn) belong to opposite clusters
+        // and must sit apart, not on top of each other.
+        let legend_center = |legend: &str| {
+            let index = layout
+                .keys()
+                .iter()
+                .position(|key| key.legend == legend)
+                .unwrap();
+            layout.key_center(index).unwrap()
+        };
+        let end = legend_center("End");
+        let pgdn = legend_center("PgDn");
+        assert!(
+            (pgdn.0 - end.0 - 3.0).abs() < 0.01,
+            "End {end:?} PgDn {pgdn:?}"
+        );
+        assert!((pgdn.1 - end.1).abs() < 0.01, "End {end:?} PgDn {pgdn:?}");
+        let home = legend_center("Home");
+        let pgup = legend_center("PgUp");
+        assert!(
+            (pgup.0 - home.0 - 2.48).abs() < 0.01,
+            "Home {home:?} PgUp {pgup:?}"
+        );
+    }
+
+    fn polygons_overlap(first: &[(f32, f32); 4], second: &[(f32, f32); 4]) -> bool {
+        const EPSILON: f32 = 1e-4;
+        for polygon in [first, second] {
+            for corner in 0..4 {
+                let (x1, y1) = polygon[corner];
+                let (x2, y2) = polygon[(corner + 1) % 4];
+                let (nx, ny) = (-(y2 - y1), x2 - x1);
+                let projected = |points: &[(f32, f32); 4]| {
+                    points
+                        .iter()
+                        .map(|&(x, y)| nx.mul_add(x, ny * y))
+                        .fold((f32::MAX, f32::MIN), |(low, high), value| {
+                            (low.min(value), high.max(value))
+                        })
+                };
+                let (first_low, first_high) = projected(first);
+                let (second_low, second_high) = projected(second);
+                if first_low.max(second_low) >= first_high.min(second_high) - EPSILON {
+                    return false;
+                }
+            }
+        }
+        true
     }
 }

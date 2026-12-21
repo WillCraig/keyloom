@@ -93,10 +93,16 @@ fn c5_keycaps_use_absolute_layout_from_rotated_centers() {
     for index in indexes {
         let key = &ed(&rt).layout.keys()[index];
         let (center_x, center_y) = ed(&rt).layout.key_center(index).expect("key center");
-        let expected_left = inner[0] + PAD + (center_x - key.w / 2.0) * unit;
-        let expected_top = inner[1] + PAD + (center_y - key.h / 2.0) * unit;
-        let expected_width = key.w * unit - GAP;
-        let expected_height = key.h * unit - GAP;
+        let width = key.w * unit - GAP;
+        let height = key.h * unit - GAP;
+        let radians = key.rotation_deg.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        let aabb_width = cos.abs().mul_add(width, sin.abs() * height);
+        let aabb_height = sin.abs().mul_add(width, cos.abs() * height);
+        let drawn_center_x = inner[0] + PAD + center_x * unit;
+        let drawn_center_y = inner[1] + PAD + center_y * unit;
+        let expected_left = drawn_center_x - aabb_width / 2.0;
+        let expected_top = drawn_center_y - aabb_height / 2.0;
         let actual = rect(&rt, &format!("key-{index}"));
         assert!(
             (actual[0] - expected_left).abs() < 0.6,
@@ -109,14 +115,19 @@ fn c5_keycaps_use_absolute_layout_from_rotated_centers() {
             actual[1]
         );
         assert!(
-            (actual[2] - expected_width).abs() < 0.6,
-            "key-{index} width {} expected {expected_width}",
+            (actual[2] - aabb_width).abs() < 0.6,
+            "key-{index} width {} expected {aabb_width}",
             actual[2]
         );
         assert!(
-            (actual[3] - expected_height).abs() < 0.6,
-            "key-{index} height {} expected {expected_height}",
+            (actual[3] - aabb_height).abs() < 0.6,
+            "key-{index} height {} expected {aabb_height}",
             actual[3]
+        );
+        assert!(
+            ((actual[0] + actual[2] / 2.0) - drawn_center_x).abs() < 0.6,
+            "key-{index} center x {} expected {drawn_center_x}",
+            actual[0] + actual[2] / 2.0
         );
     }
 }
