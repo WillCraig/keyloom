@@ -430,10 +430,10 @@ fn zoom_hit_testing_follows_drawn_rect() {
     let unit = ed(&rt).scale * UNIT;
     let key = &ed(&rt).layout.keys()[75];
     let (center_x, center_y) = ed(&rt).layout.key_center(75).expect("key center");
-    let expected_left = inner[0] + PAD + (center_x - key.w / 2.0) * unit;
-    let expected_top = inner[1] + PAD + (center_y - key.h / 2.0) * unit;
     let expected_width = key.w * unit - GAP;
     let expected_height = key.h * unit - GAP;
+    let expected_left = inner[0] + PAD + center_x * unit - expected_width / 2.0;
+    let expected_top = inner[1] + PAD + center_y * unit - expected_height / 2.0;
     let actual = rect(&rt, "key-75");
     assert!(
         (actual[0] - expected_left).abs() < 0.6,

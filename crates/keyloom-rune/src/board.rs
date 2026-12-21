@@ -23,10 +23,12 @@ pub fn board(s: &Keyloom, p: &Palette) -> El {
         let (label, plain) = ed.keyword_for(index);
         let accessible = format!("{}: {plain}", ed.key_place(index));
         let chosen = ed.selected == Some(index);
-        let left = PAD + (center_x - key.w / 2.0) * unit;
-        let top = PAD + (center_y - key.h / 2.0) * unit;
         let width = key.w * unit - GAP;
         let height = key.h * unit - GAP;
+        let left = PAD + center_x * unit - width / 2.0;
+        let top = PAD + center_y * unit - height / 2.0;
+        let key_rotation = key.rotation_deg.to_radians();
+        let legend_rotation = -key_rotation;
         inner = inner.child(
             el().key(format!("key-{index}"))
                 .role("button")
@@ -36,6 +38,7 @@ pub fn board(s: &Keyloom, p: &Palette) -> El {
                 .absolute(left, top)
                 .size(width, height)
                 .radius(theme::RADIUS)
+                .rotate(key_rotation)
                 .fill(if chosen { p.key_chosen } else { p.key })
                 .border(1.0, if chosen { p.accent } else { p.key_edge })
                 .center()
@@ -43,7 +46,13 @@ pub fn board(s: &Keyloom, p: &Palette) -> El {
                     let target = s.ed_mut().select_key(index);
                     focus::apply(tx, target);
                 })
-                .child(text(label).font(theme::KEYCAP).color(p.ink)),
+                .child(
+                    text(label)
+                        .key(format!("key-{index}-legend"))
+                        .font(theme::KEYCAP)
+                        .color(p.ink)
+                        .rotate(legend_rotation),
+                ),
         );
     }
     el().key("board")

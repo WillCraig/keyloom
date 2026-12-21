@@ -208,6 +208,88 @@ fn zoom_scales_keycaps_and_clamps() {
 }
 
 #[test]
+fn rotated_thumb_keycaps_turn_and_keep_legends_upright() {
+    let (_dir, _path, _original, mut rt) = open_temp("board-rotated");
+    let rotated: Vec<usize> = ed(&rt)
+        .layout
+        .keys()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, key)| (key.rotation_deg != 0.0).then_some(index))
+        .collect();
+    assert_eq!(rotated.len(), 12, "Adv360 has twelve rotated thumb keys");
+    for index in rotated {
+        let key = &ed(&rt).layout.keys()[index];
+        let radians = key.rotation_deg.to_radians();
+        let pose = rt
+            .presented_pose(&format!("key-{index}"))
+            .expect("keycap pose");
+        assert!(
+            (pose.rotation() - radians).abs() < 1e-4,
+            "key-{index} rotation {} expected {radians}",
+            pose.rotation()
+        );
+        let legend = rt
+            .presented_pose(&format!("key-{index}-legend"))
+            .expect("legend pose");
+        assert!(
+            (legend.rotation() + radians).abs() < 1e-4,
+            "key-{index} legend rotation {} expected {}",
+            legend.rotation(),
+            -radians
+        );
+    }
+    assert_eq!(el(&rt, "key-0-legend").text.as_deref(), Some("="));
+    assert_eq!(
+        rt.presented_pose("key-0-legend")
+            .expect("legend pose")
+            .rotation(),
+        0.0
+    );
+
+    // A point inside the rotated Bksp shape but outside its upright box hits
+    // Bksp; the upright box corner outside the rotated shape does not.
+    let bksp = ed(&rt)
+        .layout
+        .keys()
+        .iter()
+        .position(|key| key.legend == "Bksp")
+        .expect("Bksp key");
+    let (key_w, key_h, rotation_deg) = {
+        let key = &ed(&rt).layout.keys()[bksp];
+        (key.w, key.h, key.rotation_deg)
+    };
+    let radians = rotation_deg.to_radians();
+    let (sin, cos) = radians.sin_cos();
+    let box_rect = rect(&rt, &format!("key-{bksp}"));
+    let center_x = box_rect[0] + box_rect[2] / 2.0;
+    let center_y = box_rect[1] + box_rect[3] / 2.0;
+    let rotated_point = |local_x: f32, local_y: f32| {
+        let (x, y) = (local_x * UNIT, local_y * UNIT);
+        (center_x + cos * x - sin * y, center_y + sin * x + cos * y)
+    };
+
+    let (miss_x, miss_y) = (box_rect[0] + box_rect[2] - 2.0, box_rect[1] + 2.0);
+    rt.pointer_move(miss_x, miss_y);
+    rt.pointer_down(miss_x, miss_y);
+    rt.pointer_up(miss_x, miss_y);
+    rt.frame(0.0);
+    assert_ne!(
+        ed(&rt).selected,
+        Some(bksp),
+        "upright corner must miss rotated Bksp"
+    );
+
+    let (hit_x, hit_y) = rotated_point(key_w / 2.0 - 0.08, -key_h / 2.0 + 0.15);
+    rt.pointer_move(hit_x, hit_y);
+    rt.pointer_down(hit_x, hit_y);
+    rt.pointer_up(hit_x, hit_y);
+    rt.frame(0.0);
+    assert_eq!(ed(&rt).selected, Some(bksp), "rotated corner must hit Bksp");
+    assert_eq!(ed(&rt).binding.text, "&kp BSPC");
+}
+
+#[test]
 fn board_is_the_initial_focus_target() {
     let (_dir, path, _original) = temp_adv360("board-focus");
     let rt = runtime_for_path(&path);

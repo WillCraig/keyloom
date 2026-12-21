@@ -460,7 +460,7 @@ runs next; Windows real launch/IME is deferred to a tracked issue.
 | K4 | done | done — shell.rs AppSpec single window + on_close_request only; tests/close.rs + parity_03/04 |
 | K5 | done | done — S13 cutover: `crates/keyloom/src/main.rs` routes `Launch::Gui`/`Ask` to `keyloom_rune::run`/`run_ask`; Rune tooling invocations (`--scene`, `--snap`, `--tree`, `--script`, ...) route through `keyloom_rune::tooling` before the CLI parser; CLI unit tests (14) and smoke binary tests pass |
 | K6 | done | done — core cli tests unchanged (14 passed) |
-| K7 | done | done — render goldens unchanged (1 passed) |
+| K7 | done | done — render goldens refreshed for the V-1 rotation fix (1 passed) |
 | K8 | done | done — build.rs/version checks unchanged; the default `keyloom` binary reports the git-derived `KEYLOOM_VERSION`/`KEYLOOM_GIT_SHA` on `--version`/`-V`/`version` (the pre-cutover internal `keyloom-rune` binary with its `0.1.0` version was removed). Remaining version-polish follow-up tracked in an issue |
 | K9 | done | done — skill tests unchanged (2 passed) |
 | K10 | done | done — firmware_scenarios example test unchanged (1 passed) |
@@ -474,10 +474,14 @@ runs next; Windows real launch/IME is deferred to a tracked issue.
 Will accepted the Rune UI deviations below (2026-12-19 defaults) and they are
 tracked in follow-up issues filed with the cutover PR (custom close modal,
 click-only layer tabs, wrapping toolbar, bounded previews, real IME, native
-accessibility, V-1 rotated-thumb overlaps, Windows deferral, and version
-reporting). V-2 (blank `&kp N` / key-54 legend) was fixed in the cutover with
-tests (`keyloom-keymap/src/label.rs`, `keyloom-rune/tests/board.rs`);
+accessibility, Windows deferral, and version reporting). V-2 (blank `&kp N` /
+key-54 legend) was fixed in the cutover with tests
+(`keyloom-keymap/src/label.rs`, `keyloom-rune/tests/board.rs`);
 `keyloom-keymap/src/label.rs` no longer treats `"N"` as an empty digit suffix.
+V-1 (rotated-thumb keycap overlaps) was fixed after the cutover: KLE rotation
+now turns clockwise on screen, keycaps turn with their physical rotation while
+legends stay upright, and geometry/headless tests cover overlap and hit testing
+(`keyloom-keymap/src/layout.rs`, `keyloom-rune/src/board.rs`).
 
 - **Close prompt modal (A9):** custom Rune dialog (`close-prompt`) replaces
   GPUI's native warning prompt; button order matches (`Discard` then
@@ -511,5 +515,9 @@ tests (`keyloom-keymap/src/label.rs`, `keyloom-rune/tests/board.rs`);
   left an empty suffix and `all(is_ascii_digit)` was vacuously true. It now
   requires a non-empty digit suffix, so `&kp N` shows `N` and speaks `N`
   (`key_label("&kp N") == "N"`, key-54 board test).
-- **V-1 deferred:** rotated thumb keycap overlap remains a visual polish issue
-  tracked in the cutover follow-up issues (not a cutover blocker).
+- **V-1 fixed:** `layout.rs` applied KLE rotation counter-clockwise on screen,
+  which pulled the two thumb clusters into each other. Rotation now turns
+  clockwise, the board and `render` picture turn rotated keycaps with upright
+  legends, and `adv360_rotated_thumbs_do_not_overlap` plus
+  `rotated_thumb_keycaps_turn_and_keep_legends_upright` pin the geometry and
+  rotated hit testing.

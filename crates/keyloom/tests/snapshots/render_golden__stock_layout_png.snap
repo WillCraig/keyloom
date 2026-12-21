@@ -3,7 +3,7 @@ source: crates/keyloom/tests/render_golden.rs
 expression: manifest
 ---
 width=536
-height=1840
-svg_bytes=67993
-png_bytes=2960853
-png_fnv=1aee204d38c995cd
+height=2072
+svg_bytes=71960
+png_bytes=3334166
+png_fnv=3b89de35234b3dc3
