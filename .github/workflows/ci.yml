@@ -34,7 +34,9 @@ jobs:
         shell: bash
         env:
           BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
-        run: blood check
+        run: |
+          blood pkg fetch
+          blood check
       - name: actionlint
         shell: bash
         run: |
@@ -62,7 +64,9 @@ jobs:
         shell: bash
         env:
           BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
-        run: blood build keyloom.main -o keyloom
+        run: |
+          blood pkg fetch
+          blood build keyloom.main -o keyloom
       - name: Check git-derived version
         shell: bash
         run: |
@@ -190,6 +194,7 @@ jobs:
         env:
           BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
         run: |
+          blood pkg fetch
           blood build firmware_scenarios.main -o target/firmware-scenarios-bin
           target/firmware-scenarios-bin "$RUNNER_TEMP/firmware-scenarios"
       - name: Cache west modules
@@ -252,6 +257,7 @@ jobs:
         env:
           BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
         run: |
+          blood pkg fetch
           blood build firmware_scenarios.main -o target/firmware-scenarios-bin
           target/firmware-scenarios-bin "$RUNNER_TEMP/firmware-scenarios"
       - name: Cache west modules

@@ -107,6 +107,7 @@ jobs:
           if [ "${{ runner.os }}" = "Linux" ]; then
             export BLOOD_CC="${{ github.workspace }}/script/blood-cc.sh"
           fi
+          blood pkg fetch
           if [ "${{ runner.os }}" = "Windows" ]; then
             blood build keyloom.main -o keyloom.exe
           else

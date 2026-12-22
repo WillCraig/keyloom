@@ -9,6 +9,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 if [[ "$(uname -s)" == "Linux" && -z "${BLOOD_CC:-}" ]]; then
   export BLOOD_CC="$root/script/blood-cc.sh"
 fi
+blood pkg fetch >/dev/null
 bin="${KEYLOOM_BIN:-$root/keyloom}"
 if [[ -z "${KEYLOOM_BIN:-}" ]]; then
   blood build keyloom.main -o "$bin" >/dev/null
