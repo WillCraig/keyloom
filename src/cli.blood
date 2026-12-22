@@ -1,0 +1,1060 @@
+namespace keyloom
+
+const USAGE: str = "usage:\n  keyloom\n  keyloom <file.keymap>\n  keyloom inspect <file.keymap>\n  keyloom get <file.keymap> --layer <n> --key <pos|name>\n  keyloom set <file.keymap> --layer <n> --key <pos|name> --binding <text>\n  keyloom diff <file.keymap> [keymap.json]\n  keyloom validate <file.keymap>\n  keyloom render <file.keymap> --out <layout.svg|layout.png>\n  keyloom import <config-dir> [--out <file.keymap>]\n  keyloom help\n  keyloom --version\nFlags --json and --dry-run can sit anywhere. A numeric --key is a position.\n"
+
+pub enum Launch {
+    Ask
+    Gui { path: str }
+    Finished { code: i32, stdout: str, stderr: str }
+}
+
+struct CliError {
+    message: str
+    code: i32
+    value: Option<Json>
+}
+
+struct Report {
+    value: Json
+    human: str
+}
+
+enum Command {
+    Help
+    Version
+    Gui { path: str }
+    Inspect { path: str }
+    Get { keymap: str, layer: u64, key: str }
+    Set { keymap: str, layer: u64, key: str, binding: str }
+    Diff { path: str, against: Option<str> }
+    Validate { path: str }
+    Render { keymap: str, out: str }
+    Import { dir: str, out: Option<str> }
+}
+
+fn usage(message: str) -> CliError {
+    CliError { message: "${message}\n${USAGE}", code: 2, value: .None }
+}
+
+fn failed(message: str) -> CliError {
+    CliError { message: message.clone(), code: 1, value: .None }
+}
+
+fn fields_push(mut fields: Vec<(str, Json)>, key: str, value: Json) {
+    fields.push((key.clone(), value.clone_json()))
+}
+
+pub fn launch(args: Vec<str>) -> Launch needs { std.sys.Fs, std.sys.Process } {
+    let json_mode = false
+    let dry_run = false
+    let rest = Vec.new<str>()
+    for arg in args {
+        if arg == "--json" { json_mode = true }
+        else if arg == "--dry-run" { dry_run = true }
+        else { rest.push(arg.clone()) }
+    }
+    if rest.len() == 1 && (rest[0] == "--help" || rest[0] == "-h" || rest[0] == "help") {
+        return finish(json_mode, help_report())
+    }
+    if rest.len() == 1 && (rest[0] == "--version" || rest[0] == "-V" || rest[0] == "version") {
+        return finish(json_mode, version_report())
+    }
+    if rest.len() == 0 {
+        if json_mode {
+            return finish(json_mode, .Err(usage("a keymap path or a command is required")))
+        }
+        return Launch.Ask
+    }
+    let parsed = parse_command(move rest)
+    match parsed {
+        .Ok(cmd) => match cmd {
+            .Gui { path } => Launch.Gui { path: path.clone() }
+            _ => finish(json_mode, perform(cmd, dry_run))
+        }
+        .Err(error) => finish(json_mode, .Err(error))
+    }
+}
+
+fn finish(json_mode: bool, result: Result<Report, CliError>) -> Launch {
+    let stdout = ""
+    let stderr = ""
+    let code: i32 = 0
+    match result {
+        .Ok(report) => {
+            if json_mode {
+                stdout.push(report.value.encode())
+                stdout.push("\n")
+            } else {
+                stdout.push(report.human)
+                if !stdout.ends_with("\n") { stdout.push("\n") }
+            }
+            code = 0
+        }
+        .Err(error) => {
+            if json_mode {
+                let value = match error.value {
+                    .Some(v) => v
+                    .None => {
+                        let f = Vec.new<(str, Json)>()
+                        fields_push(mut f, "ok", jbool(false))
+                        fields_push(mut f, "error", jstr(error.message))
+                        jobj(f)
+                    }
+                }
+                stdout.push(value.encode())
+                stdout.push("\n")
+            } else {
+                stderr.push(error.message)
+                if !stderr.ends_with("\n") { stderr.push("\n") }
+            }
+            code = error.code
+        }
+    }
+    Launch.Finished { code, stdout, stderr }
+}
+
+fn help_report() -> Result<Report, CliError> {
+    let fields = Vec.new<(str, Json)>()
+    fields_push(mut fields, "ok", jbool(true))
+    fields_push(mut fields, "command", jstr("help"))
+    fields_push(mut fields, "usage", jstr(USAGE))
+    .Ok(Report { value: jobj(fields), human: USAGE.clone() })
+}
+
+fn version_report() -> Result<Report, CliError> needs { std.sys.Process } {
+    let ver = version()
+    let sha = git_sha()
+    let human = match sha {
+        .Some(s) => "keyloom ${ver} (${s})"
+        .None => "keyloom ${ver}"
+    }
+    let fields = Vec.new<(str, Json)>()
+    fields_push(mut fields, "ok", jbool(true))
+    fields_push(mut fields, "command", jstr("version"))
+    fields_push(mut fields, "version", jstr(ver))
+    fields_push(mut fields, "git_sha", match sha {
+        .Some(s) => jstr(s)
+        .None => jnull()
+    })
+    .Ok(Report { value: jobj(fields), human })
+}
+
+fn perform(command: Command, dry_run: bool) -> Result<Report, CliError> needs { std.sys.Fs, std.sys.Process } {
+    match command {
+        .Help => help_report()
+        .Version => version_report()
+        .Gui { path } => {
+            let _ = path
+            .Err(failed("internal: the window is not a file command"))
+        }
+        .Inspect { path } => inspect(path)
+        .Get { keymap, layer, key } => get(keymap, layer, key)
+        .Set { keymap, layer, key, binding } => set(keymap, layer, key, binding, dry_run)
+        .Diff { path, against } => diff(path, against)
+        .Validate { path } => validate(path)
+        .Render { keymap, out } => render(keymap, out, dry_run)
+        .Import { dir, out } => import(dir, out, dry_run)
+    }
+}
+
+fn push_json_string_value(human: str, text: str) -> str { text.clone() }
+
+fn display_path(path: str) -> str { path.clone() }
+
+struct ReadFailed {
+    message: str
+}
+
+fn read_text_file(path: str) -> Result<str, ReadFailed> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .Err(ReadFailed { message: "could not read ${path}" })
+        std.Malformed { .. } => return .Err(ReadFailed { message: "could not read ${path}" })
+    }
+    .Ok(text)
+}
+
+fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { _ => false }
+}
+
+fn make_parent(path: str) -> Result<(), ReadFailed> needs { std.sys.Fs } {
+    let parent = std.path.parent(path) catch { std.NotFound { .. } => return .Ok(()) }
+    if parent.len() == 0 { return .Ok(()) }
+    std.sys.Fs.make_dir_all(parent) catch {
+        std.sys.IoError { .. } => return .Err(ReadFailed { message: "could not create ${parent}" })
+    }
+    .Ok(())
+}
+
+fn write_bytes(path: str, bytes: Vec<u8>) -> Result<(), ReadFailed> needs { std.sys.Fs } {
+    match make_parent(path) {
+        .Ok(_) => {}
+        .Err(e) => return .Err(e)
+    }
+    std.sys.Fs.write(path, bytes) catch {
+        std.sys.IoError { .. } => return .Err(ReadFailed { message: "could not write ${path}" })
+    }
+    .Ok(())
+}
+
+fn write_text_file(path: str, text: str) -> Result<(), ReadFailed> needs { std.sys.Fs } {
+    match make_parent(path) {
+        .Ok(_) => {}
+        .Err(e) => return .Err(e)
+    }
+    std.sys.write_text(path, text) catch {
+        std.sys.IoError { .. } => return .Err(ReadFailed { message: "could not write ${path}" })
+    }
+    .Ok(())
+}
+
+fn inspect(path: str) -> Result<Report, CliError> needs { std.sys.Fs } {
+    let keymap_path = match discover(path) {
+        .Ok(p) => p
+        .Err(e) => return .Err(e)
+    }
+    let keymap = match read_keymap(keymap_path) {
+        .Ok(k) => k
+        .Err(e) => return .Err(e)
+    }
+    let layout = match read_layout(keymap_path) {
+        .Ok(l) => l
+        .Err(e) => return .Err(e)
+    }
+    let layers_json = Vec.new<Json>()
+    let index: u64 = 0
+    while index < keymap.layers.len() {
+        let layer = keymap.layers[index]
+        let bindings_json = Vec.new<Json>()
+        let key: u64 = 0
+        while key < layer.spans.len() {
+            let binding = keymap.binding(index, key) ?? ""
+            let bf = Vec.new<(str, Json)>()
+            fields_push(mut bf, "index", jint(key))
+            fields_push(mut bf, "binding", jstr(binding.clone()))
+            fields_push(mut bf, "label", jstr(key_label(binding)))
+            bindings_json.push(jobj(bf))
+            key += 1
+        }
+        let lf = Vec.new<(str, Json)>()
+        fields_push(mut lf, "index", jint(index))
+        fields_push(mut lf, "name", jstr(layer.name.clone()))
+        fields_push(mut lf, "display_name", match layer.display_name {
+            .Some(d) => jstr(d)
+            .None => jnull()
+        })
+        fields_push(mut lf, "reserved", jbool(layer.reserved))
+        fields_push(mut lf, "bindings", jarr(bindings_json))
+        layers_json.push(jobj(lf))
+        index += 1
+    }
+    let layout_keys = match layout {
+        .Some(l) => jint(l.len())
+        .None => jnull()
+    }
+    let layout_matches = match layout {
+        .Some(l) => jbool(keymap.matches_layout_len(l.len()))
+        .None => jnull()
+    }
+    let fields = Vec.new<(str, Json)>()
+    fields_push(mut fields, "ok", jbool(true))
+    fields_push(mut fields, "command", jstr("inspect"))
+    fields_push(mut fields, "path", jstr(display_path(keymap_path)))
+    fields_push(mut fields, "layers", jarr(layers_json))
+    fields_push(mut fields, "layout_keys", layout_keys)
+    fields_push(mut fields, "layout_matches", layout_matches)
+    let human = "${keymap_path}\n${keymap.layers.len()} layers${layout_note(layout, keymap)}"
+    .Ok(Report { value: jobj(fields), human })
+}
+
+fn layout_note(layout: Option<PhysicalLayout>, keymap: KeymapFile) -> str {
+    match layout {
+        .Some(l) => if keymap.matches_layout_len(l.len()) { ", layout matches" } else { ", layout length does not match" }
+        .None => ""
+    }
+}
+
+fn get(path: str, layer: u64, key: str) -> Result<Report, CliError> needs { std.sys.Fs } {
+    let keymap = match read_keymap(path) {
+        .Ok(k) => k
+        .Err(e) => return .Err(e)
+    }
+    let layout = match read_layout(path) {
+        .Ok(l) => l
+        .Err(e) => return .Err(e)
+    }
+    let index = match resolve_key(keymap, layout, layer, key) {
+        .Ok(i) => i
+        .Err(e) => return .Err(e)
+    }
+    let binding = match keymap.binding(layer, index) {
+        .Some(b) => b
+        .None => return .Err(failed("that layer or key is not in the keymap"))
+    }
+    let fields = Vec.new<(str, Json)>()
+    fields_push(mut fields, "ok", jbool(true))
+    fields_push(mut fields, "command", jstr("get"))
+    fields_push(mut fields, "path", jstr(display_path(path)))
+    fields_push(mut fields, "layer", jint(layer))
+    fields_push(mut fields, "key", jint(index))
+    fields_push(mut fields, "binding", jstr(binding.clone()))
+    fields_push(mut fields, "label", jstr(key_label(binding)))
+    let human = "layer ${layer} key ${index}\n${binding}"
+    .Ok(Report { value: jobj(fields), human })
+}
+
+fn set(
+    path: str,
+    layer: u64,
+    key: str,
+    binding: str,
+    dry_run: bool,
+) -> Result<Report, CliError> needs { std.sys.Fs } {
+    let keymap = match read_keymap(path) {
+        .Ok(k) => k
+        .Err(e) => return .Err(e)
+    }
+    let layout = match read_layout(path) {
+        .Ok(l) => l
+        .Err(e) => return .Err(e)
+    }
+    let index = match resolve_key(keymap, layout, layer, key) {
+        .Ok(i) => i
+        .Err(e) => return .Err(e)
+    }
+    let before = keymap.binding(layer, index) ?? ""
+    let expected = keymap.source.clone()
+    let before_bytes = expected.len()
+    let edit_err: Option<EditError> = try {
+        keymap.replace_binding(layer, index, binding)?
+        Option<EditError>.None
+    } catch {
+        e => Option<EditError>.Some(e)
+    }
+    if edit_err is .Some(err) {
+        return .Err(failed(err.message()))
+    }
+    let after = keymap.binding(layer, index) ?? ""
+    let changed = keymap.source.len() != before_bytes || before != after
+    let wrote = false
+    if changed && !dry_run {
+        let save_err: Option<SaveError> = try {
+            keymap.write_if_unchanged(path, expected)?
+            Option<SaveError>.None
+        } catch {
+            e => Option<SaveError>.Some(e)
+        }
+        if save_err is .Some(err) {
+            return .Err(failed("layer ${layer} key ${index} at ${path}: save failed: ${err.message}"))
+        }
+        wrote = true
+    }
+    let fields = Vec.new<(str, Json)>()
+    fields_push(mut fields, "ok", jbool(true))
+    fields_push(mut fields, "command", jstr("set"))
+    fields_push(mut fields, "path", jstr(display_path(path)))
+    fields_push(mut fields, "layer", jint(layer))
+    fields_push(mut fields, "key", jint(index))
+    fields_push(mut fields, "before", jstr(before.clone()))
+    fields_push(mut fields, "after", jstr(after.clone()))
+    fields_push(mut fields, "changed", jbool(changed))
+    fields_push(mut fields, "dry_run", jbool(dry_run))
+    fields_push(mut fields, "wrote", jbool(wrote))
+    fields_push(mut fields, "before_bytes", jint(before_bytes))
+    fields_push(mut fields, "after_bytes", jint(keymap.source.len()))
+    let write_line = if !changed { "already set" } else if dry_run { "dry-run: file not written" } else { "wrote the keymap" }
+    let human = "- ${before}\n+ ${after}\n${write_line}"
+    .Ok(Report { value: jobj(fields), human })
+}
+
+fn diff(path: str, against: Option<str>) -> Result<Report, CliError> needs { std.sys.Fs } {
+    let keymap_path = match discover(path) {
+        .Ok(p) => p
+        .Err(e) => return .Err(e)
+    }
+    let keymap = match read_keymap(keymap_path) {
+        .Ok(k) => k
+        .Err(e) => return .Err(e)
+    }
+    let json_path = json_beside(keymap_path, against)
+    let fields = Vec.new<(str, Json)>()
+    match json_path {
+        .None => {
+            fields_push(mut fields, "ok", jbool(true))
+            fields_push(mut fields, "command", jstr("diff"))
+            fields_push(mut fields, "path", jstr(display_path(keymap_path)))
+            fields_push(mut fields, "against", jnull())
+            fields_push(mut fields, "compared", jbool(false))
+            fields_push(mut fields, "differences", jarr([]))
+            .Ok(Report { value: jobj(fields), human: "no keymap.json to compare" })
+        }
+        .Some(jp) => {
+            let rows = match compare_json(keymap, jp) {
+                .Ok(r) => r
+                .Err(e) => return .Err(e)
+            }
+            fields_push(mut fields, "ok", jbool(true))
+            fields_push(mut fields, "command", jstr("diff"))
+            fields_push(mut fields, "path", jstr(display_path(keymap_path)))
+            fields_push(mut fields, "against", jstr(display_path(jp)))
+            fields_push(mut fields, "compared", jbool(true))
+            fields_push(mut fields, "differences", jarr(rows.clone()))
+            let value = jobj(fields)
+            let human = diff_human(rows)
+            .Ok(Report { value, human })
+        }
+    }
+}
+
+fn diff_human(rows: Vec<Json>) -> str {
+    if rows.len() == 0 { return "keymap and keymap.json match" }
+    let out = ""
+    let i: u64 = 0
+    while i < rows.len() {
+        if i > 0 { out.push("\n") }
+        let row = rows[i]
+        match row {
+            .Object { fields } => {
+                let layer = json_u64(fields, "layer")
+                let key = json_u64(fields, "key")
+                let kmap = json_text_or_missing(fields, "keymap")
+                let other = json_text_or_missing(fields, "json")
+                out.push("layer ${layer} key ${key}\n  keymap: ${kmap}\n  json:   ${other}")
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    out
+}
+
+fn json_find(fields: Vec<(str, Json)>, key: str) -> Option<Json> {
+    for (k, v) in fields {
+        if k == key { return .Some(v.clone_json()) }
+    }
+    .None
+}
+
+fn json_u64(fields: Vec<(str, Json)>, key: str) -> u64 {
+    match json_find(fields, key) {
+        .Some(j) => match j {
+            .Int { value } => value
+            _ => 0u64
+        }
+        .None => 0u64
+    }
+}
+
+fn json_text_or_missing(fields: Vec<(str, Json)>, key: str) -> str {
+    match json_find(fields, key) {
+        .Some(j) => match j {
+            .Str { value } => value.clone()
+            .Null => "(missing)"
+            _ => "(missing)"
+        }
+        .None => "(missing)"
+    }
+}
+
+fn Json.clone_json(j: Json) -> Json {
+    match j {
+        .Null => Json.Null
+        .Bool { value } => Json.Bool { value }
+        .Int { value } => Json.Int { value }
+        .Str { value } => Json.Str { value: value.clone() }
+        .Array { items } => {
+            let out = Vec.new<Json>()
+            for item in items { out.push(item.clone_json()) }
+            Json.Array { items: out }
+        }
+        .Object { fields } => {
+            let out = Vec.new<(str, Json)>()
+            for (k, v) in fields { out.push((k.clone(), v.clone_json())) }
+            Json.Object { fields: out }
+        }
+    }
+}
+
+fn validate(path: str) -> Result<Report, CliError> needs { std.sys.Fs } {
+    let keymap_path = match discover(path) {
+        .Ok(p) => p
+        .Err(e) => return .Err(e)
+    }
+    let keymap = match read_keymap(keymap_path) {
+        .Ok(k) => k
+        .Err(e) => return .Err(e)
+    }
+    let layout = match read_layout(keymap_path) {
+        .Ok(l) => l
+        .Err(e) => return .Err(e)
+    }
+    let problems = Vec.new<str>()
+    let layout_matches = match layout {
+        .Some(l) => jbool(keymap.matches_layout_len(l.len()))
+        .None => jnull()
+    }
+    for layer in keymap.layers {
+        let name = match layer.display_name {
+            .Some(d) => d.clone()
+            .None => layer.name.clone()
+        }
+        if layer.spans.len() == 0u64 && !layer.reserved {
+            problems.push("${name} has no bindings")
+        } else if layout is .Some(l) {
+            if !(layer.spans.len() == 0u64) && layer.spans.len() != l.len() {
+                problems.push("${name} has ${layer.spans.len()} ${keys_word(layer.spans.len())}, expected ${l.len()} ${keys_word(l.len())}")
+            }
+        }
+    }
+    let json_matches: Option<bool> = match json_beside(keymap_path, .None) {
+        .Some(jp) => match compare_json(keymap, jp) {
+            .Ok(rows) => if rows.len() == 0 {
+                Option.Some(true)
+            } else {
+                problems.push("keymap.json does not match the keymap")
+                Option.Some(false)
+            }
+            .Err(e) => {
+                problems.push(e.message)
+                Option.Some(false)
+            }
+        }
+        .None => .None
+    }
+    let ok = problems.len() == 0
+    let fields = Vec.new<(str, Json)>()
+    fields_push(mut fields, "ok", jbool(ok))
+    fields_push(mut fields, "command", jstr("validate"))
+    fields_push(mut fields, "path", jstr(display_path(keymap_path)))
+    fields_push(mut fields, "layers", jint(keymap.layers.len()))
+    fields_push(mut fields, "layout_matches", layout_matches)
+    fields_push(mut fields, "json_matches", match json_matches {
+        .Some(b) => jbool(b)
+        .None => jnull()
+    })
+    let pjson = Vec.new<Json>()
+    for p in problems { pjson.push(jstr(p)) }
+    fields_push(mut fields, "problems", jarr(pjson))
+    if ok {
+        .Ok(Report { value: jobj(fields), human: "ok" })
+    } else {
+        let message = problems_text(problems)
+        .Err(CliError { message, code: 1, value: .Some(jobj(fields)) })
+    }
+}
+
+fn keys_word(count: u64) -> str { if count == 1u64 { "key" } else { "keys" } }
+
+fn problems_text(problems: Vec<str>) -> str {
+    if problems.len() == 0 { return "validation failed" }
+    let out = ""
+    let i: u64 = 0
+    while i < problems.len() {
+        if i > 0 { out.push("\n") }
+        out.push(problems[i].clone())
+        i += 1
+    }
+    out
+}
+
+fn render(path: str, out: str, dry_run: bool) -> Result<Report, CliError> needs { std.sys.Fs } {
+    let keymap = match read_keymap(path) {
+        .Ok(k) => k
+        .Err(e) => return .Err(e)
+    }
+    let layout = match read_layout(path) {
+        .Ok(l) => l
+        .Err(e) => return .Err(e)
+    }
+    let pic = match keymap_picture(keymap, layout) {
+        .Ok(p) => p
+        .Err(e) => return .Err(failed(e.message))
+    }
+    let format = match extension_of(out) {
+        .Some(ext) => if ext == "svg" { "svg" } else if ext == "png" { "png" } else { return .Err(usage("render --out must end in .svg or .png")) }
+        .None => return .Err(usage("render --out must end in .svg or .png"))
+    }
+    let bytes: u64 = if format == "svg" { pic.svg.len() } else { pic.png.len() }
+    let wrote = false
+    if !dry_run {
+        let res = if format == "svg" { write_text_file(out, pic.svg) } else { write_bytes(out, pic.png) }
+        match res {
+            .Ok(_) => { wrote = true }
+            .Err(e) => return .Err(failed(e.message))
+        }
+    }
+    let fields = Vec.new<(str, Json)>()
+    fields_push(mut fields, "ok", jbool(true))
+    fields_push(mut fields, "command", jstr("render"))
+    fields_push(mut fields, "path", jstr(display_path(path)))
+    fields_push(mut fields, "out", jstr(display_path(out)))
+    fields_push(mut fields, "format", jstr(format))
+    fields_push(mut fields, "layers", jint(keymap.layers.len()))
+    fields_push(mut fields, "width", jint(pic.width.to_u64()))
+    fields_push(mut fields, "height", jint(pic.height.to_u64()))
+    fields_push(mut fields, "bytes", jint(bytes))
+    fields_push(mut fields, "dry_run", jbool(dry_run))
+    fields_push(mut fields, "wrote", jbool(wrote))
+    let human = if dry_run { "dry-run: ${bytes} bytes of ${format}" } else { "wrote ${out}" }
+    .Ok(Report { value: jobj(fields), human })
+}
+
+fn keymap_picture(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Result<Picture, RenderError> {
+    .Ok(draw(keymap, layout) catch { e => return .Err(e) })
+}
+
+fn import(dir: str, out: Option<str>, dry_run: bool) -> Result<Report, CliError> needs { std.sys.Fs } {
+    let keymap_path = match discover(dir) {
+        .Ok(p) => p
+        .Err(e) => return .Err(e)
+    }
+    let keymap = match read_keymap(keymap_path) {
+        .Ok(k) => k
+        .Err(e) => return .Err(e)
+    }
+    let info = sibling_info(keymap_path)
+    let wrote = false
+    match out {
+        .Some(out_path) => {
+            if !dry_run {
+                match write_text_file(out_path, keymap.source) {
+                    .Ok(_) => { wrote = true }
+                    .Err(e) => return .Err(failed(e.message))
+                }
+            }
+        }
+        .None => {}
+    }
+    let keys: u64 = if keymap.layers.len() > 0 { keymap.layers[0].spans.len() } else { 0u64 }
+    let fields = Vec.new<(str, Json)>()
+    fields_push(mut fields, "ok", jbool(true))
+    fields_push(mut fields, "command", jstr("import"))
+    fields_push(mut fields, "keymap", jstr(display_path(keymap_path)))
+    fields_push(mut fields, "info", match info {
+        .Some(p) => jstr(p)
+        .None => jnull()
+    })
+    fields_push(mut fields, "layers", jint(keymap.layers.len()))
+    fields_push(mut fields, "keys", jint(keys))
+    fields_push(mut fields, "out", match out {
+        .Some(p) => jstr(p)
+        .None => jnull()
+    })
+    fields_push(mut fields, "dry_run", jbool(dry_run))
+    fields_push(mut fields, "wrote", jbool(wrote))
+    let human = match out {
+        .Some(out_path) => if dry_run {
+            "${keymap_path}\ndry-run: would write ${out_path}"
+        } else if wrote {
+            "${keymap_path}\nwrote ${out_path}"
+        } else {
+            keymap_path.clone()
+        }
+        .None => keymap_path.clone()
+    }
+    .Ok(Report { value: jobj(fields), human })
+}
+
+fn resolve_key(
+    keymap: KeymapFile,
+    layout: Option<PhysicalLayout>,
+    layer: u64,
+    key: str,
+) -> Result<u64, CliError> {
+    if layer >= keymap.layers.len() {
+        return .Err(failed("that layer or key is not in the keymap"))
+    }
+    let layer_len = keymap.layers[layer].spans.len()
+    let parsed = try { std.num.parse_u64(key)? } catch { _ => 0u64 }
+    let is_num = false
+    if key.len() > 0 {
+        is_num = true
+        let i: u64 = 0
+        while i < key.len() {
+            let b = key.byte(i)
+            if !(b >= '0' && b <= '9') { is_num = false; break }
+            i += 1
+        }
+    }
+    if is_num {
+        if parsed < layer_len { return .Ok(parsed) }
+        return .Err(failed("that layer or key is not in the keymap"))
+    }
+    let needle = std.text.lower(key)
+    let hits = Vec.new<u64>()
+    let index: u64 = 0
+    while index < layer_len {
+        let binding = keymap.binding(layer, index) ?? ""
+        let label = key_label(binding)
+        let legend = match layout {
+            .Some(l) => if index < l.keys.len() { l.keys[index].legend.clone() } else { "" }
+            .None => ""
+        }
+        let parts = split_whitespace(binding)
+        let token = if parts.len() > 1 { parts[1].clone() } else { "" }
+        if std.text.lower(binding) == needle || std.text.lower(label) == needle
+            || std.text.lower(legend) == needle || std.text.lower(token) == needle {
+            hits.push(index)
+        }
+        index += 1
+    }
+    if hits.len() == 1 { return .Ok(hits[0]) }
+    if hits.len() == 0 { return .Err(failed("no key named ${key}")) }
+    .Err(failed("more than one key matches ${key}"))
+}
+
+fn compare_json(keymap: KeymapFile, json_path: str) -> Result<Vec<Json>, CliError> needs { std.sys.Fs } {
+    let text = match read_text_file(json_path) {
+        .Ok(t) => t
+        .Err(e) => return .Err(failed("could not read ${json_path}: ${e.message}"))
+    }
+    let doc = std.json.Doc.parse(text) catch {
+        std.json.Bad { .. } => return .Err(failed("keymap.json is invalid: bad JSON"))
+    }
+    let root = doc.root()
+    let layers_node = match root.get("layers") {
+        .Some(n) => n
+        .None => match root.get("keymap") {
+            .Some(km) => match km.get("layers") {
+                .Some(n) => n
+                .None => return .Err(failed("keymap.json has no layers"))
+            }
+            .None => return .Err(failed("keymap.json has no layers"))
+        }
+    }
+    if !layers_node.is_array() { return .Err(failed("keymap.json has no layers")) }
+    let json_layers = Vec.new<Vec<str>>()
+    let it = layers_node.elems()
+    while it.next(layers_node) is .Some(layer) {
+        let row = Vec.new<str>()
+        let bindings_node = if layer.is_array() {
+            layer
+        } else {
+            match layer.get("bindings") {
+                .Some(n) => n
+                .None => return .Err(failed("keymap.json layer is not a list of bindings"))
+            }
+        }
+        if !bindings_node.is_array() {
+            return .Err(failed("keymap.json layer is not a list of bindings"))
+        }
+        let bi = bindings_node.elems()
+        while bi.next(bindings_node) is .Some(binding) {
+            match binding.as_str() {
+                .Some(s) => row.push(s)
+                .None => return .Err(failed("keymap.json binding is not text"))
+            }
+        }
+        json_layers.push(row)
+    }
+    let rows = Vec.new<Json>()
+    let layer_count = if keymap.layers.len() > json_layers.len() { keymap.layers.len() } else { json_layers.len() }
+    let layer: u64 = 0
+    while layer < layer_count {
+        let keymap_len = if layer < keymap.layers.len() { keymap.layers[layer].spans.len() } else { 0u64 }
+        let json_len = if layer < json_layers.len() { json_layers[layer].len() } else { 0u64 }
+        let keys = if keymap_len > json_len { keymap_len } else { json_len }
+        let key: u64 = 0
+        while key < keys {
+            let from_keymap = keymap.binding(layer, key)
+            let from_json: Option<str> = if layer < json_layers.len() && key < json_layers[layer].len() {
+                .Some(json_layers[layer][key].clone())
+            } else {
+                .None
+            }
+            let same = match (from_keymap, from_json) {
+                (.Some(a), .Some(b)) => a == b
+                (.None, .None) => true
+                _ => false
+            }
+            if !same {
+                let rf = Vec.new<(str, Json)>()
+                fields_push(mut rf, "layer", jint(layer))
+                fields_push(mut rf, "key", jint(key))
+                fields_push(mut rf, "keymap", match from_keymap {
+                    .Some(a) => jstr(a)
+                    .None => jnull()
+                })
+                fields_push(mut rf, "json", match from_json {
+                    .Some(b) => jstr(b)
+                    .None => jnull()
+                })
+                rows.push(jobj(rf))
+            }
+            key += 1
+        }
+        layer += 1
+    }
+    .Ok(rows)
+}
+
+fn json_beside(keymap: str, explicit: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    match explicit {
+        .Some(p) => .Some(p.clone())
+        .None => {
+            let sib = with_file_name(keymap, "keymap.json")
+            if file_exists(sib) { .Some(sib) } else { .None }
+        }
+    }
+}
+
+fn sibling_info(keymap: str) -> Option<str> needs { std.sys.Fs } {
+    let info = with_file_name(keymap, "info.json")
+    if file_exists(info) { .Some(info) } else { .None }
+}
+
+fn with_file_name(path: str, name: str) -> str {
+    let parent = std.path.parent(path) catch { std.NotFound { .. } => return name.clone() }
+    std.path.join(parent, name)
+}
+
+fn extension_of(path: str) -> Option<str> {
+    let ext = std.path.extension_in(std.path.host_flavor(), path) catch { _ => return .None }
+    .Some(ext)
+}
+
+fn file_name_of(path: str) -> Option<str> {
+    let name = std.path.file_name_in(std.path.host_flavor(), path) catch { _ => return .None }
+    .Some(name)
+}
+
+fn read_keymap(path: str) -> Result<KeymapFile, CliError> needs { std.sys.Fs } {
+    if is_dir(path) {
+        return .Err(failed("${path} is a directory"))
+    }
+    let text = match read_text_file(path) {
+        .Ok(t) => t
+        .Err(e) => return .Err(failed("could not read ${path}: ${e.message}"))
+    }
+    let parsed = KeymapFile.parse(text) catch { _ => return .Err(failed("could not parse ${path}")) }
+    .Ok(parsed)
+}
+
+fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    // A directory can be listed; a file cannot.
+    if !file_exists(path) { return false }
+    std.sys.Fs.list(path) catch { _ => return false }
+    true
+}
+
+fn read_layout(keymap: str) -> Result<Option<PhysicalLayout>, CliError> needs { std.sys.Fs } {
+    let info = match sibling_info(keymap) {
+        .Some(p) => p
+        .None => return .Ok(.None)
+    }
+    let text = match read_text_file(info) {
+        .Ok(t) => t
+        .Err(e) => return .Err(failed("could not read ${info}: ${e.message}"))
+    }
+    let parsed = PhysicalLayout.parse(text) catch { e => return .Err(failed(e.message())) }
+    .Ok(.Some(parsed))
+}
+
+fn discover(path: str) -> Result<str, CliError> needs { std.sys.Fs } {
+    if file_exists(path) && !is_dir(path) {
+        return .Ok(path.clone())
+    }
+    if !is_dir(path) {
+        return .Err(failed("could not read ${path}"))
+    }
+    let found = Vec.new<str>()
+    match collect_keymaps(path, 0u64, mut found) {
+        .Ok(_) => {}
+        .Err(e) => return .Err(e)
+    }
+    // sort names
+    let i: u64 = 1
+    while i < found.len() {
+        let pos = i
+        let key = found[pos].clone()
+        let j = pos
+        while j > 0 && found[j - 1] > key {
+            found[j] = found[j - 1].clone()
+            j -= 1
+        }
+        found[j] = key
+        i += 1
+    }
+    if found.len() == 0 { return .Err(failed("no .keymap file in ${path}")) }
+    if found.len() == 1 { return .Ok(found[0].clone()) }
+    let list = ""
+    let k: u64 = 0
+    while k < found.len() {
+        if k > 0 { list.push(", ") }
+        list.push(found[k].clone())
+        k += 1
+    }
+    .Err(failed("more than one keymap: ${list}"))
+}
+
+fn collect_keymaps(
+    dir: str,
+    depth: u64,
+    mut out: Vec<str>,
+) -> Result<(), CliError> needs { std.sys.Fs } {
+    if depth > 3u64 { return .Ok(()) }
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => return .Err(failed("could not read ${dir}"))
+    }
+    for entry in entries {
+        let name = entry.name.clone()
+        if name.starts_with(".") || name == "target" { continue }
+        let full = std.path.join(dir, name)
+        if is_dir(full) {
+            match collect_keymaps(full, depth + 1u64, mut out) {
+                .Ok(_) => {}
+                .Err(e) => return .Err(e)
+            }
+        } else if extension_of(full) is .Some(ext) {
+            if ext == "keymap" { out.push(full) }
+        }
+    }
+    .Ok(())
+}
+
+fn parse_command(move args: Vec<str>) -> Result<Command, CliError> {
+    if args.len() == 0 { return .Err(usage("a keymap path or a command is required")) }
+    let mut_args = args
+    let head = mut_args.try_remove(0) ?? ""
+    if head == "help" || head == "--help" || head == "-h" {
+        if mut_args.len() == 0 { return .Ok(Command.Help) }
+        return .Err(usage("help takes no other arguments"))
+    }
+    if head == "version" || head == "--version" || head == "-V" {
+        if mut_args.len() == 0 { return .Ok(Command.Version) }
+        return .Err(usage("version takes no other arguments"))
+    }
+    if head == "inspect" { return .Ok(Command.Inspect { path: one_path(mut mut_args, "inspect")? }) }
+    if head == "get" { return parse_get(mut mut_args) }
+    if head == "set" { return parse_set(mut mut_args) }
+    if head == "diff" { return parse_diff(mut mut_args) }
+    if head == "validate" { return .Ok(Command.Validate { path: one_path(mut mut_args, "validate")? }) }
+    if head == "render" { return parse_render(mut mut_args) }
+    if head == "import" { return parse_import(mut mut_args) }
+    if head == "studio" { return .Err(usage("studio get/set is not available yet")) }
+    if head.starts_with("-") { return .Err(usage("unknown flag ${head}")) }
+    if mut_args.len() == 0 { return .Ok(Command.Gui { path: head }) }
+    .Err(usage("unexpected arguments after ${head}"))
+}
+
+fn parse_get(mut args: Vec<str>) -> Result<Command, CliError> {
+    let layer = required(mut args, "--layer")?
+    let key = required(mut args, "--key")?
+    let keymap = one_positional(mut args, "get")?
+    finish_flags(args)?
+    .Ok(Command.Get { keymap, layer: parse_layer(layer)?, key })
+}
+
+fn parse_set(mut args: Vec<str>) -> Result<Command, CliError> {
+    let layer = required(mut args, "--layer")?
+    let key = required(mut args, "--key")?
+    let binding = required(mut args, "--binding")?
+    let keymap = one_positional(mut args, "set")?
+    finish_flags(args)?
+    .Ok(Command.Set { keymap, layer: parse_layer(layer)?, key, binding })
+}
+
+fn parse_diff(mut args: Vec<str>) -> Result<Command, CliError> {
+    let against = optional(mut args, "--against")?
+    let positionals = positionals_ordered(mut args)?
+    if positionals.len() == 0 { return .Err(usage("diff needs a keymap")) }
+    let path = positionals[0].clone()
+    let positional_against: Option<str> = if positionals.len() > 1 { .Some(positionals[1].clone()) } else { .None }
+    if positionals.len() > 2 { return .Err(usage("diff takes a keymap and an optional keymap.json")) }
+    let final_against: Option<str> = match (against, positional_against) {
+        (.Some(_), .Some(_)) => return .Err(usage("pass keymap.json once, either as a path or with --against"))
+        (.Some(p), .None) => .Some(p)
+        (.None, .Some(p)) => .Some(p)
+        (.None, .None) => .None
+    }
+    .Ok(Command.Diff { path, against: final_against })
+}
+
+fn parse_render(mut args: Vec<str>) -> Result<Command, CliError> {
+    let out = required(mut args, "--out")?
+    let keymap = one_positional(mut args, "render")?
+    finish_flags(args)?
+    .Ok(Command.Render { keymap, out })
+}
+
+fn parse_import(mut args: Vec<str>) -> Result<Command, CliError> {
+    let out = optional(mut args, "--out")?
+    let dir = one_positional(mut args, "import")?
+    finish_flags(args)?
+    .Ok(Command.Import { dir, out })
+}
+
+fn one_path(mut args: Vec<str>, command: str) -> Result<str, CliError> {
+    let path = one_positional(mut args, command)?
+    finish_flags(args)?
+    .Ok(path)
+}
+
+fn one_positional(mut args: Vec<str>, command: str) -> Result<str, CliError> {
+    let items = positionals_ordered(mut args)?
+    if items.len() != 1 { return .Err(usage("${command} needs one path")) }
+    .Ok(items[0].clone())
+}
+
+fn positionals_ordered(mut args: Vec<str>) -> Result<Vec<str>, CliError> {
+    let paths = Vec.new<str>()
+    while args.len() > 0 {
+        let arg = args[0].clone()
+        if arg.starts_with("-") { return .Err(usage("unknown flag ${arg}")) }
+        paths.push(arg)
+        let _ = args.try_remove(0)
+    }
+    .Ok(paths)
+}
+
+fn finish_flags(args: Vec<str>) -> Result<(), CliError> {
+    for arg in args {
+        if arg.starts_with("-") { return .Err(usage("unknown flag ${arg}")) }
+    }
+    if args.len() > 0 { return .Err(usage("too many paths")) }
+    .Ok(())
+}
+
+fn required(mut args: Vec<str>, name: str) -> Result<str, CliError> {
+    match optional(mut args, name)? {
+        .Some(v) => .Ok(v)
+        .None => .Err(usage("${name} is required"))
+    }
+}
+
+fn optional(mut args: Vec<str>, name: str) -> Result<Option<str>, CliError> {
+    let found: Option<str> = .None
+    let mut_found = false
+    let prefix = "${name}="
+    let index: u64 = 0
+    while index < args.len() {
+        let arg = args[index].clone()
+        if arg == name {
+            if index + 1u64 >= args.len() { return .Err(usage("${name} needs a value")) }
+            let value = args[index + 1u64].clone()
+            if value.starts_with("-") { return .Err(usage("${name} needs a value")) }
+            let _ = args.try_remove(index)
+            let _ = args.try_remove(index)
+            if mut_found { return .Err(usage("${name} was given twice")) }
+            mut_found = true
+            found = .Some(value)
+            continue
+        }
+        if arg.starts_with(prefix) {
+            let value = arg[prefix.len()..].clone()
+            if value.len() == 0 { return .Err(usage("${name} needs a value")) }
+            let _ = args.try_remove(index)
+            if mut_found { return .Err(usage("${name} was given twice")) }
+            mut_found = true
+            found = .Some(value)
+            continue
+        }
+        index += 1
+    }
+    .Ok(found)
+}
+
+fn parse_layer(text: str) -> Result<u64, CliError> {
+    let n = std.num.parse_u64(text) catch { _ => return .Err(usage("--layer must be a number, not ${text}")) }
+    .Ok(n)
+}

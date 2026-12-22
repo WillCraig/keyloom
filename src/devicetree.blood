@@ -493,11 +493,6 @@ fn parse_property_name(mut p: Parser) -> str {
     p.src[start..p.pos].clone()
 }
 
-fn parse_layer(mut p: Parser) fails { ParseError } {
-    // p.pos is just after the opening '{' of a layer node, whose name is `name`.
-    // This helper is called from parse_node_body with an explicit layer name.
-}
-
 fn parse_keymap_body(mut p: Parser) -> Vec<RawLayer> fails { ParseError } {
     let layers = Vec.new<RawLayer>()
     loop {

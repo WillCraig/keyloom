@@ -1,0 +1,213 @@
+namespace keyloom
+
+const TINY: str = "/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            display-name = \"Base\";\n            bindings = <\n                &kp EQUAL &kp N\n            >;\n        };\n    };\n};\n"
+
+priv fn argv(parts: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for p in parts { out.push(p.clone()) }
+    out
+}
+
+priv fn run_cmd(parts: Vec<str>) -> (i32, str, str) needs { std.sys.Fs, std.sys.Process } {
+    match launch(parts) {
+        .Ask => (-99, "", "ASK")
+        .Gui { path } => (-98, path, "GUI")
+        .Finished { code, stdout, stderr } => (code, stdout, stderr)
+    }
+}
+
+priv fn copy_fixture(src: str, dst: str) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(src) catch { _ => "" }
+    std.sys.write_text(dst, text) catch { _ => {} }
+}
+
+test "help usage exit codes and gui routing" {
+    provide { std.sys.Host } {
+        let (code, stdout, stderr) = run_cmd(argv(["help"]))
+        assert code == 0
+        assert stdout.contains("keyloom inspect")
+        assert stderr == ""
+
+        let (code, stdout, _) = run_cmd(argv(["--json", "--help"]))
+        assert code == 0
+        assert stdout.contains("\"command\": \"help\"")
+
+        match launch(argv([])) {
+            .Ask => {}
+            .Gui { path } => { let _ = path; assert false }
+            .Finished { code, .. } => { let _ = code; assert false }
+        }
+        let (code, stdout, _) = run_cmd(argv(["--json"]))
+        assert code == 2
+        assert stdout.contains("\"ok\": false")
+        let (code, _, stderr) = run_cmd(argv(["studio", "get"]))
+        assert code == 2
+        assert stderr.contains("not available yet")
+
+        match launch(argv(["opens.keymap"])) {
+            .Gui { path } => assert path == "opens.keymap"
+            _ => assert false
+        }
+    }
+}
+
+test "version reports the git derived version" {
+    provide { std.sys.Host } {
+        for spelling in ["--version", "-V", "version"] {
+            let (code, stdout, stderr) = run_cmd(argv([spelling.clone()]))
+            assert code == 0
+            assert stderr == ""
+            assert stdout.starts_with("keyloom ")
+        }
+        let (code, stdout, _) = run_cmd(argv(["--json", "--version"]))
+        assert code == 0
+        assert stdout.contains("\"command\": \"version\"")
+        assert stdout.contains("\"version\": \"")
+        let (code, _, stderr) = run_cmd(argv(["--version", "extra"]))
+        assert code == 2
+        assert stderr.contains("version takes no other arguments")
+    }
+}
+
+test "inspect get and set CLI contracts" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("keyloom-cli") catch { _ => fail std.NotFound {} }
+        let dir = t.path()
+        let path = std.path.join(dir, "board.keymap")
+        defer std.test.TempDir.close_quiet(move t)
+        std.sys.write_text(path, TINY) catch { _ => fail std.NotFound {} }
+
+        let (code, stdout, stderr) = run_cmd(argv(["inspect", path.clone(), "--json"]))
+        assert code == 0
+        assert stderr == ""
+        let expected = "{\n  \"ok\": true,\n  \"command\": \"inspect\",\n  \"path\": \"${path}\",\n  \"layers\": [\n    {\n      \"index\": 0,\n      \"name\": \"default_layer\",\n      \"display_name\": \"Base\",\n      \"reserved\": false,\n      \"bindings\": [\n        {\n          \"index\": 0,\n          \"binding\": \"&kp EQUAL\",\n          \"label\": \"=\"\n        },\n        {\n          \"index\": 1,\n          \"binding\": \"&kp N\",\n          \"label\": \"N\"\n        }\n      ]\n    }\n  ],\n  \"layout_keys\": null,\n  \"layout_matches\": null\n}\n"
+        assert stdout == expected
+
+        let (code, stdout, _) = run_cmd(argv(["get", path.clone(), "--layer", "0", "--key", "0", "--json"]))
+        assert code == 0
+        let expected_get = "{\n  \"ok\": true,\n  \"command\": \"get\",\n  \"path\": \"${path}\",\n  \"layer\": 0,\n  \"key\": 0,\n  \"binding\": \"&kp EQUAL\",\n  \"label\": \"=\"\n}\n"
+        assert stdout == expected_get
+
+        let (code, stdout, _) = run_cmd(argv(["get", path.clone(), "--key", "=", "--layer", "0", "--json"]))
+        assert code == 0
+        assert stdout.contains("\"binding\": \"&kp EQUAL\"")
+        let (code, _, stderr) = run_cmd(argv(["get", path.clone(), "--layer", "3", "--key", "0"]))
+        assert code == 1
+        assert stderr.contains("not in the keymap")
+
+        // set dry run does not write
+        let (code, stdout, _) = run_cmd(argv(["set", path.clone(), "--layer", "0", "--key", "0", "--binding", "&kp Q", "--dry-run", "--json"]))
+        assert code == 0
+        assert stdout.contains("\"dry_run\": true")
+        assert stdout.contains("\"wrote\": false")
+        assert (std.sys.Fs.read_text(path) catch { _ => "" }) == TINY
+        // rejected binding names the error and leaves the file
+        let (code, _, stderr) = run_cmd(argv(["set", path.clone(), "--layer", "0", "--key", "0", "--binding", "&kp Q;"]))
+        assert code == 1
+        assert stderr.contains("binding")
+        assert (std.sys.Fs.read_text(path) catch { _ => "" }) == TINY
+        // real write
+        let (code, stdout, _) = run_cmd(argv(["--json", "set", path.clone(), "--binding", "&kp Q", "--layer", "0", "--key", "0"]))
+        assert code == 0
+        assert stdout.contains("\"changed\": true")
+        assert stdout.contains("\"wrote\": true")
+        let saved = std.sys.Fs.read_text(path) catch { _ => "" }
+        assert saved.contains("&kp Q")
+        assert saved.contains("&kp N")
+        assert saved.len() == TINY.len() - 4
+    }
+}
+
+test "diff and validate compare keymap json" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("keyloom-cli-diff") catch { _ => fail std.NotFound {} }
+        let dir = t.path()
+        let path = std.path.join(dir, "board.keymap")
+        let jpath = std.path.join(dir, "keymap.json")
+        defer std.test.TempDir.close_quiet(move t)
+        std.sys.write_text(path, TINY) catch { _ => fail std.NotFound {} }
+
+        let (code, stdout, _) = run_cmd(argv(["diff", path.clone()]))
+        assert code == 0
+        assert stdout.contains("no keymap.json")
+        let (code, stdout, _) = run_cmd(argv(["validate", path.clone(), "--json"]))
+        assert code == 0
+        assert stdout.contains("\"json_matches\": null")
+        assert stdout.contains("\"ok\": true")
+
+        std.sys.write_text(jpath, "{\"layers\":[[\"&kp Q\",\"&kp N\"]]}") catch { _ => fail std.NotFound {} }
+        let (code, stdout, _) = run_cmd(argv(["diff", path.clone(), "--json"]))
+        assert code == 0
+        let expected = "{\n  \"ok\": true,\n  \"command\": \"diff\",\n  \"path\": \"${path}\",\n  \"against\": \"${jpath}\",\n  \"compared\": true,\n  \"differences\": [\n    {\n      \"layer\": 0,\n      \"key\": 0,\n      \"keymap\": \"&kp EQUAL\",\n      \"json\": \"&kp Q\"\n    }\n  ]\n}\n"
+        assert stdout == expected
+        let (code, stdout, stderr) = run_cmd(argv(["validate", path.clone(), "--json"]))
+        assert code == 1
+        assert stdout.contains("does not match")
+        assert stderr == ""
+
+        std.sys.write_text(jpath, "{\"keymap\":{\"layers\":[{\"bindings\":[\"&kp EQUAL\",\"&kp N\"]}]}}") catch { _ => fail std.NotFound {} }
+        let (code, stdout, _) = run_cmd(argv(["validate", "--json", path.clone()]))
+        assert code == 0
+        assert stdout.contains("\"json_matches\": true")
+    }
+}
+
+test "render writes svg and png unless dry run" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("keyloom-cli-render") catch { _ => fail std.NotFound {} }
+        let dir = t.path()
+        let path = std.path.join(dir, "board.keymap")
+        let svg = std.path.join(dir, "layout.svg")
+        let png = std.path.join(dir, "layout.png")
+        defer std.test.TempDir.close_quiet(move t)
+        std.sys.write_text(path, TINY) catch { _ => fail std.NotFound {} }
+
+        let (code, stdout, _) = run_cmd(argv(["render", path.clone(), "--out", svg.clone(), "--dry-run", "--json"]))
+        assert code == 0
+        assert stdout.contains("\"wrote\": false")
+        assert !file_exists(svg)
+        let (code, _, _) = run_cmd(argv(["render", path.clone(), "--out", svg.clone()]))
+        assert code == 0
+        let svg_text = std.sys.Fs.read_text(svg) catch { _ => "" }
+        assert svg_text.contains("<svg")
+        assert svg_text.contains(">Q</text>") == false
+        assert svg_text.contains(">=</text>")
+        let (code, stdout, _) = run_cmd(argv(["render", path.clone(), "--out", png.clone(), "--json"]))
+        assert code == 0
+        assert stdout.contains("\"format\": \"png\"")
+        assert stdout.contains("\"width\": 372")
+        assert stdout.contains("\"height\": 88")
+        assert stdout.contains("\"bytes\": 98369")
+        let bytes = std.sys.Fs.read(png) catch { _ => Vec.new<u8>() }
+        assert bytes.len() == 98369
+        assert bytes[0] == 0x89 && bytes[1] == 0x50
+    }
+}
+
+test "import finds one keymap and refuses two" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("keyloom-cli-import") catch { _ => fail std.NotFound {} }
+        let dir = t.path()
+        let path = std.path.join(dir, "board.keymap")
+        let out = std.path.join(dir, "copy.keymap")
+        defer std.test.TempDir.close_quiet(move t)
+        std.sys.write_text(path, TINY) catch { _ => fail std.NotFound {} }
+
+        let (code, stdout, _) = run_cmd(argv(["import", dir.clone(), "--out", out.clone(), "--dry-run", "--json"]))
+        assert code == 0
+        assert stdout.contains("\"wrote\": false")
+        assert !file_exists(out)
+        let (code, _, _) = run_cmd(argv(["import", dir.clone(), "--out", out.clone()]))
+        assert code == 0
+        assert (std.sys.Fs.read_text(out) catch { _ => "" }) == TINY
+        let (code, stdout, _) = run_cmd(argv(["validate", std.path.join("fixtures", "adv360/stock.keymap")]))
+        assert code == 0
+        assert stdout.trim() == "ok"
+        let (code, _, stderr) = run_cmd(argv(["import", std.path.join("fixtures", "adv360")]))
+        assert code == 1
+        assert stderr.contains("more than one keymap")
+        let (code, stdout, _) = run_cmd(argv(["inspect", path.clone()]))
+        assert code == 0
+        assert stdout.contains("1 layers")
+    }
+}
