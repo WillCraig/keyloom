@@ -6,21 +6,26 @@
 # Local development wants the full set.
 #
 # `--link-only` installs just the headers/libraries that compiling and
-# linking the workspace (and running its headless tests) need. CI jobs
-# that never open a window use it and skip the extra runtime packages;
-# the smoke job installs the full set.
+# linking the Blood package (and running its headless tests) need. CI jobs
+# that never open a window use it and skip the extra runtime packages.
 set -euo pipefail
 
 packages=(
   build-essential
-  mold
+  clang
   cmake
   pkg-config
   libssl-dev
   libfontconfig-dev
+  libfreetype-dev
+  libharfbuzz-dev
+  libdbus-1-dev
   libxkbcommon-dev
   libxkbcommon-x11-dev
   libxcb1-dev
+  libxcb-randr0-dev
+  libxcb-shm0-dev
+  libxcb-xfixes0-dev
   libwayland-dev
   libvulkan-dev
 )

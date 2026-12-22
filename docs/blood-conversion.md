@@ -88,9 +88,8 @@ src/
   closed; `replace_binding*` reparses and verifies every byte outside the
   splice and every other binding.
 - **Pictures:** keep the same SVG text and stored-deflate PNG algorithm so
-  golden output remains comparable. Existing golden snapshots in
-  `crates/keyloom/tests/snapshots` are copied/referenced by Blood tests before
-  the Rust tree is removed.
+  golden output remains comparable. The render and CLI golden snapshots in
+  `tests/snapshots/` are referenced by the Blood tests.
 - **UI dependency:** `ui` + `ui.app` with the documented `allow_ffi` and
   callback grant. Local Linux clang 23 needs a `-std=gnu23` compatibility
   wrapper for the ui package's GNU `.deplibs` asm (environment note, not a
@@ -104,3 +103,7 @@ src/
   `blood build keyloom.main` (with local clang flag workaround documented),
   fixture hashes unchanged, old CLI smoke cases green, and commit pushed on
   `blood-conversion`.
+
+## Status (2026-12-22)
+
+All six phases are complete on `blood-conversion`. The resulting tree has one Blood package at the root (`package.blood`, `src/`), the `tools/firmware_scenarios` companion package, and no Rust/Cargo/Rune source. `bash script/test.sh` runs `blood check` and 45 Blood tests; `bash script/smoke.sh` passes against the built binary; the SVG/PNG golden compares match the pre-conversion snapshots byte for byte; the firmware scenario manifest and all seven keymaps match the pre-conversion Rust output byte for byte. The native Linux window links (headless `ui.Scene` rendering is tested); a live window cannot open on this host because its `ui` package was built without wgpu headers and the desktop GPU stack is absent. On Linux the scripts select `script/blood-cc.sh` as `BLOOD_CC` so the `ui` package's GNU `.deplibs` asm compiles. Windows is left out of the headless test matrix because Blood v0.0.19 marks Windows experimental, while the release workflow keeps a Windows build leg.

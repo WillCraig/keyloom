@@ -59,7 +59,7 @@ test "stock and mouse render to the existing golden svg and png" {
             let kmap = KeymapFile.parse(pic_fixture("fixtures/${entry[0]}")?)?
             let layout = PhysicalLayout.parse(pic_fixture("fixtures/adv360/info.json")?)?
             let pic = draw(kmap, .Some(layout))?
-            let snap = pic_fixture("crates/keyloom/tests/snapshots/render_golden__${entry[1]}_layout_svg.snap")?
+            let snap = pic_fixture("tests/snapshots/render_golden__${entry[1]}_layout_svg.snap")?
             let marker = "\n---\n"
             let idx = snap.find(marker)?
             let expected = snap[idx + marker.len()..].clone()

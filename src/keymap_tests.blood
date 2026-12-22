@@ -163,3 +163,54 @@ test "replace_bindings writes many keys atomically or none" {
     assert try { file.replace_bindings(0, bad)?; false } catch { _ => true }
     assert file.source == before
 }
+
+test "truncated and arbitrary bytes never escape the parser" {
+    provide { std.sys.Host } {
+        for name in ["fixtures/adv360/stock.keymap", "fixtures/adv360/mouse.keymap"] {
+            let text = keymap_fixture(name)?
+            let bytes = std.bytes.of_str(text)
+            let end: u64 = 0
+            while end <= bytes.len() {
+                let prefix = bytes.slice(0u64, end)
+                let parsed: Option<KeymapFile> = try {
+                    Option.Some(KeymapFile.parse_bytes(prefix)?)
+                } catch {
+                    _ => Option.None
+                }
+                if parsed is .Some(file) {
+                    assert file.source.len() == end
+                    let again = KeymapFile.parse(file.source)?
+                    assert again.source == file.source
+                    assert again.layers.len() == file.layers.len()
+                }
+                end += 64u64
+            }
+        }
+        // Deterministic pseudo-random bytes in the shape of keymap noise.
+        let state: u64 = 0x123456789abcdef0u64
+        let case: u64 = 0
+        while case < 120u64 {
+            let len = (state % 320u64) + 1u64
+            let buf = Vec.with_capacity<u8>(len)
+            let i: u64 = 0
+            let x = state
+            while i < len {
+                x = x.wrapping_mul(6364136223846793005u64).wrapping_add(1u64)
+                buf.push(((x >> 33u64) & 255u64).to_u8())
+                i += 1
+            }
+            let parsed: Option<KeymapFile> = try {
+                Option.Some(KeymapFile.parse_bytes(buf)?)
+            } catch {
+                _ => Option.None
+            }
+            if parsed is .Some(file) {
+                let again = KeymapFile.parse(file.source)?
+                assert again.source == file.source
+                assert again.layers.len() == file.layers.len()
+            }
+            state = x
+            case += 1u64
+        }
+    }
+}

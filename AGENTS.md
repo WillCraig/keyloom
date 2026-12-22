@@ -1,49 +1,44 @@
 # Agents
 
-Keyloom is a ZMK `.keymap` editor. The bytes of the file are the source of truth. The window and the CLI share `crates/keyloom-keymap`. The desktop UI is built on Rune (`crates/keyloom-rune`), linked into the default `keyloom` binary (`crates/keyloom`). Bare `keyloom` opens the Rune window and asks for a keymap path. A path with no subcommand opens that file. Both wait for a display. Agents pass a subcommand and use `skills/keyloom/SKILL.md`.
+Keyloom is a ZMK `.keymap` editor written in [Blood](https://blood-lang.org/) v0.0.19. The bytes of the file are the source of truth. One Blood package at the repo root (`package.blood`, sources in `src/`) holds the byte-preserving keymap parser/splicer, the CLI, and the native Blood `ui` window; `tools/firmware_scenarios` is a small companion package for the firmware test generator. Bare `keyloom` opens the window and asks for a keymap path. A path with no subcommand opens that file. Both wait for a display. Agents pass a subcommand and use `skills/keyloom/SKILL.md`.
 
 ## Inner loop
 
-From a clean checkout, after `script/linux-gui-deps.sh` on Linux:
+From a clean checkout (Blood installed at `~/.blood/bin/blood`, Clang 16+, and `script/linux-gui-deps.sh` on Linux):
 
 ```sh
 bash script/test.sh
 ```
 
-That is the whole headless suite: parser round-trips, bounded fuzz, CLI snapshots, render goldens, `set`/`diff`/`validate` properties on `fixtures/adv360/stock.keymap` and `fixtures/adv360/mouse.keymap`, the skill's commands, the Rune editor flow and parity suites (open, select, search, Enter, undo, redo, save, layers, modifiers, quick layouts, replace, IME fields, close prompt), and the headless `keyloom` binary smoke tests. It unsets `DISPLAY` and does not start Xvfb.
+That runs `blood check` and the whole headless Blood suite: parser round-trips, truncated/arbitrary bytes, splice invariants, CLI JSON and write rules, render goldens, catalog/labels/modifiers/layout/quick/replace/history tests, the editor state machine, firmware scenario generation, and headless `ui.Scene` rendering of the welcome screen, board, previews and close modal. It unsets `DISPLAY` and does not start Xvfb. On Linux it sets `BLOOD_CC=script/blood-cc.sh` if unset (the `ui` package's Linux shell needs GNU assembly enabled).
 
 Narrow it while iterating:
 
 ```sh
-bash script/test.sh search_enter
-bash script/test.sh --test render_golden
-bash script/test.sh -p keyloom-keymap fuzz
+bash script/test.sh -k render
+bash script/test.sh -k "window view"
+blood test src/keymap_tests.blood
 ```
 
-Refresh render snapshots only when the picture should change:
+Before sending a change, also run:
 
 ```sh
-INSTA_UPDATE=1 bash script/test.sh --test render_golden
+blood build keyloom.main -o ./keyloom
+bash script/smoke.sh
+blood lint
 ```
 
-Before sending a change, also run fmt and clippy:
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-```
-
-`bash script/coverage.sh` checks the `keyloom-keymap` line-coverage floor in `coverage-floor.txt`. Pull requests run lint, `script/test.sh`, coverage, and the headless Rune smoke job (`script/rune_smoke.sh`) on GitHub-hosted runners. The `smoke nightly` workflow runs the same headless smoke on a schedule and by manual dispatch only, not on pull requests. Do not add a self-hosted runner. Do not rename the `ci / test` or `ci / smoke` jobs; branch protection uses those names.
+`script/smoke.sh` is the real-binary headless smoke: it builds `keyloom`, runs `--version`, `validate`, `inspect`, `get`, `set` dry-run/write, `diff` and SVG/PNG `render` on a temp copy of the Adv360 kit, checks fixture hashes, and covers `import`.
 
 ## What a failure means
 
-A Rune editor test failure in `crates/keyloom-rune` is an editor behavior failure. The headless harness clicks, types, and reads the element tree (`label`/accessible name, `value`, `role`, `text`, `bounds`, `focused`) through Rune's `Runtime<Keyloom>`; it does not open a window or look at pixels. A golden failure in `render_golden` means `keyloom render` changed the SVG or the PNG checksum. A property failure names the shrunk keymap edit. `script/rune_smoke.sh` is separate: it runs the real default `keyloom` binary's Rune scenes (`--scene`, `--snap`, `--tree`) and a scripted select/type/save/layer/undo proof (`--script`), checks the PNG/tree with `script/rune_smoke_check.py`, and verifies the fixture hash is unchanged — all without a display or Xvfb.
+A Blood test failure in `src/state_tests.blood` or `src/label_modifier_tests.blood` is an editor behavior failure. A failure in `src/picture_tests.blood` (`golden`) means `keyloom render` changed the SVG or the PNG manifest. A `src/cli_tests.blood` failure means the CLI contract, JSON key order, exit code or write rule changed. A `src/app_tests.blood` failure means the Blood `ui` view did not render into a headless `Scene` with `FakeShell`. A parser failure in `src/devicetree_tests.blood`/`src/keymap_tests.blood` names the fixture or edited binding.
 
-The limits of this harness, and the real-OS IME/accessibility gaps, are in `docs/headless-testing.md` and `docs/rune-migration/HEADLESS.md`.
+The design and limits are in `docs/headless-testing.md` and `docs/blood-conversion.md`. Package dependencies and toolchain notes are in `package.blood`, `package.lock` and `THIRD-PARTY.md`.
 
-## Rune pin (deliberate bumps only)
+## Blood pin and toolchain
 
-`crates/keyloom-rune/Cargo.toml` pins Rune to the exact git revision `c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47` (the explicit `version = "0.0.1"` satisfies cargo-deny's wildcard ban and is not a floating requirement). Never bump it implicitly with `cargo update`. A pin bump is a deliberate change: update the rev (and `version` if upstream's manifest version changed), refresh `Cargo.lock`, update `docs/rune-migration/PINS.md` and `THIRD-PARTY.md`, then re-run the full headless gate (`script/test.sh`, fmt, clippy, `cargo deny`, `script/rune_smoke.sh`) and a real launch check on macOS and Linux. The exact policy and commands are in `docs/rune-migration/PINS.md`.
+`package.lock` pins Blood's first-party packages (`ui`, `ui.app`, `abi`, `ui.authority`, `ui.doc`, `ui.handoff`, `ui.render_plan`, `ui.tokens`) to the Blood `v0.0.19` tag revision. A compiler or package bump is deliberate: install the matching Blood toolchain, refresh `package.lock`, update `THIRD-PARTY.md` and `docs/headless-testing.md` if behavior changes, then re-run `bash script/test.sh`, `blood build keyloom.main -o ./keyloom`, `bash script/smoke.sh` and `blood lint`. On Linux use `script/blood-cc.sh` as `BLOOD_CC` when linking native `ui` code.
 
 ## Versioning (hard rule)
 
@@ -60,14 +55,14 @@ Will's rule: the version goes up with every push to the default branch (`main`),
 4. **Never go backwards.** A new version must be higher than every version already released or uploaded (Apple and most package managers reject lower ones). Don't move a `1.x` app to `0.0.x`; keep its current `MAJOR.MINOR` and let `PATCH` climb.
 5. **Nobody bumps by hand.** `PATCH` is calculated from git when a build runs, never typed into a PR:
    - `PATCH` uses the baseline formula in point 2.
-   - One checked-in version file per repo records `MAJOR.MINOR` and the baseline commit (for example `Config/Version.xcconfig`, `package.json`, `Cargo.toml`, or a small `VERSION` file). It changes only on a deliberate MINOR or MAJOR bump.
+   - One checked-in version file per repo records `MAJOR.MINOR` and the baseline commit (in this repo `src/version.blood` with `VERSION_MAJOR_MINOR`, `VERSION_BASELINE_COMMIT` and `VERSION_STARTING_PATCH`). It changes only on a deliberate MINOR or MAJOR bump.
    - Apps, CLIs, `--version`, packages and release notes take their version from that calculation, not from a hardcoded string.
    - Hand-bumped PRs are out because two open PRs would both claim the same next `PATCH`, and the second to merge would collide.
 6. **Apple build number (`CFBundleVersion`).** It is derived from `main`: the first-parent commit count of the commit being built. It only goes up, it is never reused, and it doesn't reset on a MINOR or MAJOR bump. Each TestFlight upload then matches exactly one commit on `main`. Don't take it from App Store Connect's "latest build + 1" or from `GITHUB_RUN_NUMBER`. If the same commit has to be uploaded again, use a dotted suffix (`123.1`) rather than a new unrelated number.
 7. **Enforcement without extra Actions minutes.** Add a step to the CI workflow the repo already runs instead of adding a workflow. The step:
    - calculates the version from git and fails if any checked-in version string or built product disagrees with it, or if a version isn't `X.Y.Z`;
    - fails a PR that changes `MAJOR.MINOR` or the baseline without saying it is a deliberate bump (for example a `version-bump` label or a line in the PR body);
-   - uses Bun, not Node, for any script logic, and checks out full history (`fetch-depth: 0`) because a shallow clone gives the wrong count.
+   - uses `script/version.sh` (POSIX shell over git, matching `src/version.blood`) and checks out full history (`fetch-depth: 0`) because a shallow clone gives the wrong count.
 8. **Tags.** Every commit on the default branch gets an annotated tag `vX.Y.Z` that matches its version. Push the tag from a workflow that already runs on pushes to the default branch (for TestFlight repos, the existing upload workflow). If pushing a `v*` tag starts a release or publish workflow in that repo, switch that workflow to `workflow_dispatch`, or ask Will before turning on per-commit tags.
 9. **Agents.** Every agent follows this rule. It goes in `AGENTS.md` and in any other agent rules files in the repo (`CLAUDE.md`, `.cursor/rules/`, `.claude/agents/`). Releasing docs that say otherwise are updated to match.
 

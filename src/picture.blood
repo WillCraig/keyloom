@@ -220,7 +220,7 @@ fn xml_escape(text: str) -> str {
         else { out.push_byte(b) }
         i += 1
     }
-    out.to_str() catch { _ => "" }
+    out.to_str() ?? ""
 }
 
 fn to_png(canvas: Canvas) -> Vec<u8> fails { RenderError } {

@@ -109,13 +109,13 @@ fn starts_with_at(p: Parser, text: str) -> bool {
 }
 
 pub fn with_comments_removed(text: str) -> str {
-    let out = ""
+    let out = std.bytes.Bytes.with_capacity(text.len() + 4u64)
     let n = text.len()
     let i: u64 = 0
     while i < n {
         let b = text.byte(i)
         if b == '"' {
-            out.push("\"")
+            out.push_byte('"')
             i += 1
             while i < n {
                 let c = text.byte(i)
@@ -129,7 +129,7 @@ pub fn with_comments_removed(text: str) -> str {
                 }
             }
         } else if b == '/' && i + 1 < n && text.byte(i + 1) == '*' {
-            out.push(" ")
+            out.push_byte(' ')
             i += 2
             while i + 1 < n && !(text.byte(i) == '*' && text.byte(i + 1) == '/') {
                 i += 1
@@ -146,11 +146,7 @@ pub fn with_comments_removed(text: str) -> str {
             i += 1
         }
     }
-    out
-}
-
-fn push_byte_utf8(mut text: str, b: u8) {
-    text.push_byte(b)
+    out.to_str() ?? ""
 }
 
 fn directive_keyword(p: Parser) -> (bool, bool) {

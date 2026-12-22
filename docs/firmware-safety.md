@@ -1,23 +1,22 @@
 # Advantage360 Pro Firmware Safety Gates
 
-Keyloom edits ZMK `.keymap` files directly with a byte-preserving parser and splicer (`crates/keyloom-keymap`). Because a bad `.keymap` or unintended devicetree/Kconfig drift can produce broken keyboard firmware, CI gates every PR and `main` commit through real ZMK builds, compiled devicetree diffs, and simulated key-press behavior tests against [`WillCraig/Adv360-Pro-ZMK`](https://github.com/WillCraig/Adv360-Pro-ZMK) (`V3.0`, checked out read-only).
+Keyloom edits ZMK `.keymap` files directly with a byte-preserving parser and splicer (`src/keymap.blood`). Because a bad `.keymap` or unintended devicetree/Kconfig drift can produce broken keyboard firmware, CI gates every PR and `main` commit through real ZMK builds, compiled devicetree diffs, and simulated key-press behavior tests against [`WillCraig/Adv360-Pro-ZMK`](https://github.com/WillCraig/Adv360-Pro-ZMK) (`V3.0`, checked out read-only).
 
 UF2 firmware artifacts are **only** uploaded when every firmware gate passes.
 
 ## How the Gates Work
 
-### 1. Rust Parser, Splicer, and Editor Checks (`lint`, `test`, `coverage`, `smoke`)
+### 1. Blood Parser, Splicer, and Editor Checks (`lint`, `test`, `coverage`, `smoke`)
 
 Before firmware is even built, Keyloom verifies the `.keymap` editor itself:
 
-- Property-based round-trip tests and bounded fuzzing on the parser and splicer (`crates/keyloom-keymap`).
-- Validation, `set`, and `diff` checks against `fixtures/adv360/stock.keymap`, `fixtures/adv360/mouse.keymap`, and the corpus fixtures.
-- An 85% line-coverage floor on `keyloom-keymap` (`coverage-floor.txt`).
-- Nightly longer `cargo-fuzz` runs (`.github/workflows/fuzz.yml`) and a periodic non-blocking `cargo-mutants` run on `keyloom-keymap` (`.github/workflows/mutants.yml`).
+- Byte-stable round-trip, splice, layer and truncated/arbitrary-byte tests on the parser and splicer (`src/keymap_tests.blood`, `src/devicetree_tests.blood`).
+- Validation, `set`, and `diff` checks against `fixtures/adv360/stock.keymap`, `fixtures/adv360/mouse.keymap`, and the corpus fixtures (`src/cli_tests.blood`, `src/state_tests.blood`).
+- Headless `ui.Scene` rendering of the window and the real-binary smoke (`script/smoke.sh`). Blood has no line-coverage/mutation tooling; the `coverage` job runs the full headless suite under its existing name for branch protection.
 
 ### 2. Real ZMK Firmware Build (`firmware-build`)
 
-`crates/keyloom-keymap/examples/firmware_scenarios.rs` generates a deterministic matrix of Advantage360 Pro keymaps plus a `manifest.json` describing the exact expected changes relative to `fixtures/adv360/stock.keymap`:
+`tools/firmware_scenarios` (`src/firmware.blood`) generates a deterministic matrix of Advantage360 Pro keymaps plus a `manifest.json` describing the exact expected changes relative to `fixtures/adv360/stock.keymap`:
 
 - `stock` — unedited `fixtures/adv360/stock.keymap` (baseline)
 - `mouse` — `fixtures/adv360/mouse.keymap` (pointing/mouse bindings on the `fn` layer)

@@ -309,7 +309,7 @@ pub fn KeymapFile.replace_bindings(
         ranges.push(layer_spans[edit.index])
         texts.push(trimmed.clone())
     }
-    // sort descending by range.start (simple insertion sort)
+    // sort ascending by range.start (simple insertion sort)
     let n = ranges.len()
     let a: u64 = 1
     while a < n {
@@ -317,7 +317,7 @@ pub fn KeymapFile.replace_bindings(
         let r = ranges[pos]
         let t = texts[pos].clone()
         let j = pos
-        while j > 0 && ranges[j - 1].start < r.start {
+        while j > 0 && ranges[j - 1].start > r.start {
             ranges[j] = ranges[j - 1]
             texts[j] = texts[j - 1].clone()
             j -= 1
@@ -326,38 +326,15 @@ pub fn KeymapFile.replace_bindings(
         texts[j] = t
         a += 1
     }
-    let next = f.source.clone()
-    // Build with replacements applied in descending offset order;
-    // because replaces are offsets into the original source, assemble from the end.
-    let out = ""
-    let cursor = next.len()
-    let k: u64 = 0
-    while k < n {
-        let range = ranges[k]
-        // Append bytes after range.end up to cursor in reverse-order accumulation is awkward
-        // with str; collect pieces in a Vec and join at the end.
-        let _ = range
-        k += 1
-    }
-    // Simpler: apply replacements in ascending order, tracking length delta.
-    let edits_sorted = Vec.new<Span>()
-    let texts_sorted = Vec.new<str>()
-    let m = ranges.len()
-    let q: u64 = 0
-    while q < m {
-        edits_sorted.push(ranges[m - 1 - q])
-        texts_sorted.push(texts[m - 1 - q].clone())
-        q += 1
-    }
     let mut_source = f.source.clone()
     let delta: i64 = 0
-    for e in 0..m {
-        let range = edits_sorted[e]
-        let text = texts_sorted[e]
+    for e in 0..n {
+        let range = ranges[e]
+        let text = texts[e].clone()
         let start = (range.start.to_i64() + delta).to_u64()
         let end = (range.end.to_i64() + delta).to_u64()
         mut_source = splice_range(mut_source, Span { start, end }, text)
-        delta += text.len().to_i64() - (range.end - range.start).to_i64()
+        delta += (texts[e].len().to_i64()) - (range.end - range.start).to_i64()
     }
     let parsed = KeymapFile.parse(mut_source) catch {
         _ => fail EditError.Unstable
@@ -398,11 +375,9 @@ pub fn KeymapFile.replace_bindings(
         other += 1
     }
     // Outside bytes: first range start and last range end in the original source.
-    let first_start = layer_spans[edits_min_index(layer_spans, texts_sorted, edits_sorted)].start
-    let _ = first_start
     // Check the untouched prefix and suffix.
-    let min_start = min_span_start(edits_sorted)
-    let max_end = max_span_end(edits_sorted)
+    let min_start = ranges[0].start
+    let max_end = ranges[ranges.len() - 1].end
     let tail_len = f.source.len() - max_end
     let prefix_ok = bytes_equal_prefix(f.source, parsed.source, min_start)
     let suffix_ok = bytes_equal_suffix(f.source, parsed.source, max_end, tail_len)
@@ -410,13 +385,6 @@ pub fn KeymapFile.replace_bindings(
     f.source = parsed.source
     f.layers = parsed.layers
     f.directives = parsed.directives
-}
-
-fn edits_min_index(spans: Vec<Span>, texts: Vec<str>, sorted: Vec<Span>) -> u64 {
-    let _ = spans
-    let _ = texts
-    let _ = sorted
-    0u64
 }
 
 fn min_span_start(spans: Vec<Span>) -> u64 {

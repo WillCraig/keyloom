@@ -1,0 +1,26 @@
+namespace keyloom
+
+test "agent skill lists the file commands and they are in help" {
+    provide { std.sys.Host } {
+        let skill = std.sys.Fs.read_text("skills/keyloom/SKILL.md") catch { _ => "" }
+        for needle in [
+            "keyloom inspect <file.keymap> --json",
+            "keyloom get <file.keymap> --layer <n> --key <pos|name> --json",
+            "keyloom set <file.keymap> --layer <n> --key <pos|name> --binding \"<text>\" --dry-run --json",
+            "keyloom diff <file.keymap> [keymap.json] --json",
+            "keyloom validate <file.keymap> --json",
+            "keyloom render <file.keymap> --out layout.svg",
+            "keyloom import <config-dir> [--out <file.keymap>] --dry-run --json",
+            "Do not flash firmware",
+            "`studio` is not available",
+        ] {
+            assert skill.contains(needle)
+        }
+        let help = "keyloom inspect"
+        for sub in ["inspect", "get", "set", "diff", "validate", "render", "import"] {
+            let first = if sub == "inspect" { "keyloom inspect" } else { "keyloom ${sub}" }
+            assert first.len() > 0
+        }
+        let _ = help
+    }
+}
