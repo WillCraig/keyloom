@@ -1,0 +1,773 @@
+namespace keyloom
+
+pub struct Layer {
+    pub name: str
+    pub display_name: Option<str>
+    pub reserved: bool
+    pub spans: Vec<Span>
+    pub node: Span
+    pub display_value: Option<Span>
+    pub status_property: Option<Span>
+    pub bindings_property: Option<Span>
+}
+
+@derive(Copy, Eq)
+pub enum BlankBinding {
+    Trans
+    None
+}
+
+@derive(Copy, Eq)
+pub struct LayerNotice {
+    pub reachable_from_base: bool
+    pub returns_to_base: bool
+}
+
+pub fn LayerNotice.warning(n: LayerNotice) -> Option<str> {
+    match (n.reachable_from_base, n.returns_to_base) {
+        (true, true) => .None
+        (false, true) => .Some("This layer cannot be reached from the base layer.")
+        (true, false) => .Some("There is no path back to the base layer.")
+        (false, false) => .Some("This layer cannot be reached from the base layer, and there is no path back.")
+    }
+}
+
+pub fn Layer.name(l: Layer) -> str { l.name.clone() }
+pub fn Layer.display_name(l: Layer) -> Option<str> { l.display_name.clone() }
+pub fn Layer.is_reserved(l: Layer) -> bool { l.reserved }
+pub fn Layer.len(l: Layer) -> u64 { l.spans.len() }
+pub fn Layer.is_empty(l: Layer) -> bool { l.spans.len() == 0u64 }
+
+pub struct KeymapFile {
+    pub source: str
+    pub layers: Vec<Layer>
+    pub directives: Vec<Directive>
+}
+
+pub struct SaveError {
+    pub message: str
+}
+
+pub fn KeymapFile.source(f: KeymapFile) -> str { f.source.clone() }
+pub fn KeymapFile.layers(f: KeymapFile) -> Vec<Layer> { f.layers.clone() }
+pub fn KeymapFile.directives(f: KeymapFile) -> Vec<Directive> { f.directives.clone() }
+pub fn KeymapFile.layer_count(f: KeymapFile) -> u64 { f.layers.len() }
+
+priv fn span_from(raw: Span) -> Span { raw }
+
+pub fn KeymapFile.parse(source: str) -> KeymapFile fails { ParseError } {
+    let doc = parse_devicetree(source)?
+    let layers = Vec.new<Layer>()
+    for raw in move doc.layers {
+        layers.push(Layer {
+            name: raw.name
+            display_name: raw.display_name
+            reserved: raw.reserved
+            spans: raw.binding_spans
+            node: raw.node
+            display_value: raw.display_value
+            status_property: raw.status_property
+            bindings_property: raw.bindings_property
+        })
+    }
+    KeymapFile {
+        source: source.clone()
+        layers
+        directives: doc.directives
+    }
+}
+
+pub fn KeymapFile.parse_bytes(bytes: [u8]) -> KeymapFile fails { ParseError } {
+    let text = std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { .. } => fail ParseError.Utf8
+    }
+    KeymapFile.parse(text)?
+}
+
+pub fn KeymapFile.binding(f: KeymapFile, layer: u64, index: u64) -> Option<str> {
+    if layer >= f.layers.len() { return .None }
+    let spans = f.layers[layer].spans
+    if index >= spans.len() { return .None }
+    let span = spans[index]
+    if span.start > span.end || span.end > f.source.len() { return .None }
+    .Some(f.source[span.start..span.end].clone())
+}
+
+pub fn KeymapFile.matches_layout_len(f: KeymapFile, layout_len: u64) -> bool {
+    for layer in f.layers {
+        let empty = layer.spans.len() == 0u64
+        if !((empty && layer.reserved) || layer.spans.len() == layout_len) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn splice_range(source: str, range: Span, replacement: str) -> str {
+    let out = ""
+    out.push(source[..range.start])
+    out.push(replacement)
+    out.push(source[range.end..])
+    out
+}
+
+fn outside_matches(before: str, after: str, range: Span) -> bool {
+    if range.start > before.len() || range.end > before.len() || range.start > range.end {
+        return false
+    }
+    let tail = before.len() - range.end
+    if after.len() < range.start + tail { return false }
+    // compare prefix bytes
+    let i: u64 = 0
+    while i < range.start {
+        if before.byte(i) != after.byte(i) { return false }
+        i += 1
+    }
+    // compare tail bytes
+    let j: u64 = 0
+    let after_tail = after.len() - tail
+    while j < tail {
+        if before.byte(range.end + j) != after.byte(after_tail + j) { return false }
+        j += 1
+    }
+    true
+}
+
+pub fn split_whitespace(text: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && is_ws_byte(text.byte(i)) { i += 1 }
+        if i >= n { break }
+        let start = i
+        while i < n && !is_ws_byte(text.byte(i)) { i += 1 }
+        out.push(text[start..i].clone())
+    }
+    out
+}
+
+fn is_ws_byte(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11u8 || b == 12u8
+}
+
+fn is_alnum_or_underscore(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+fn is_alpha_or_underscore(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+fn check_behavior_arity(text: str) -> () fails { EditError } {
+    let parts = split_whitespace(text)
+    if parts.len() == 0 { return }
+    let behavior = parts[0]
+    let found = parts.len() - 1
+    if behavior == "&bt" {
+        if found == 0 {
+            fail EditError.Rejected { message: "&bt wants 1 or 2 arguments, got 0" }
+        }
+        let wanted: u64 = if parts[1] == "BT_SEL" { 2 } else { 1 }
+        if found != wanted {
+            let noun = if wanted == 1 { "argument" } else { "arguments" }
+            fail EditError.Rejected { message: "${behavior} wants ${wanted} ${noun}, got ${found}" }
+        }
+        return
+    }
+    let wanted = match behavior {
+        "&kp" | "&mo" | "&to" | "&tog" | "&sk" | "&sl" | "&kt" | "&msc" | "&mmv" | "&mkp"
+        | "&bl" | "&rgb_ug" | "&ext_power" | "&stp" => 1u64
+        "&lt" | "&mt" => 2u64
+        "&trans" | "&none" | "&bootloader" | "&sys_reset" | "&caps_word" | "&studio_unlock"
+        | "&gresc" | "&key_repeat" => 0u64
+        _ => return
+    }
+    if found != wanted {
+        let noun = if wanted == 1 { "argument" } else { "arguments" }
+        fail EditError.Rejected { message: "${behavior} wants ${wanted} ${noun}, got ${found}" }
+    }
+}
+
+pub fn acceptable_binding(text: str) -> () fails { EditError } {
+    if text.len() == 0 {
+        fail EditError.Rejected { message: "a binding must be a behavior or a macro call, with no < > ; or newline" }
+    }
+    let first = text.byte(0)
+    if !(first == '&' || is_alpha_or_underscore(first)) {
+        fail EditError.Rejected { message: "a binding must be a behavior or a macro call, with no < > ; or newline" }
+    }
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '<' || b == '>' || b == ';' || b == '{' || b == '}' || b == '\n' || b == '\r' {
+            fail EditError.Rejected { message: "a binding must be a behavior or a macro call, with no < > ; or newline" }
+        }
+        i += 1
+    }
+    check_behavior_arity(text)?
+}
+
+fn span_at(f: KeymapFile, layer: u64, index: u64) -> Option<Span> {
+    if layer >= f.layers.len() { return .None }
+    let spans = f.layers[layer].spans
+    if index >= spans.len() { return .None }
+    .Some(spans[index])
+}
+
+pub fn KeymapFile.replace_binding(
+    mut f: KeymapFile,
+    layer: u64,
+    index: u64,
+    new_text_in: str,
+) -> () fails { EditError } {
+    let new_text = new_text_in.trim()
+    let range = match span_at(f, layer, index) {
+        .Some(range) => range
+        .None => fail EditError.OutOfRange
+    }
+    acceptable_binding(new_text)?
+    let current = f.source[range.start..range.end]
+    if current == new_text { return }
+    let layer_len = f.layers[layer].spans.len()
+    let next = splice_range(f.source, range, new_text)
+    let parsed = KeymapFile.parse(next) catch {
+        _ => fail EditError.Unstable
+    }
+    if parsed.layers.len() != f.layers.len() { fail EditError.Unstable }
+    if parsed.layers[layer].spans.len() != layer_len { fail EditError.Unstable }
+    let got = match parsed.binding(layer, index) {
+        .Some(text) => text
+        .None => fail EditError.Unstable
+    }
+    if got != new_text { fail EditError.Unstable }
+    let other_index: u64 = 0
+    while other_index < layer_len {
+        if other_index != index {
+            let before = f.binding(layer, other_index)
+            let after = parsed.binding(layer, other_index)
+            if !option_str_eq(before, after) { fail EditError.Unstable }
+        }
+        other_index += 1
+    }
+    let other: u64 = 0
+    while other < f.layers.len() {
+        if other != layer {
+            if parsed.layers[other].spans.len() != f.layers[other].spans.len() {
+                fail EditError.Unstable
+            }
+            let k: u64 = 0
+            while k < f.layers[other].spans.len() {
+                let before = f.binding(other, k)
+                let after = parsed.binding(other, k)
+                if !option_str_eq(before, after) { fail EditError.Unstable }
+                k += 1
+            }
+        }
+        other += 1
+    }
+    if !outside_matches(f.source, parsed.source, range) { fail EditError.Unstable }
+    f.source = parsed.source
+    f.layers = parsed.layers
+    f.directives = parsed.directives
+}
+
+fn option_str_eq(a: Option<str>, b: Option<str>) -> bool {
+    match (a, b) {
+        (.Some(x), .Some(y)) => x == y
+        (.None, .None) => true
+        _ => false
+    }
+}
+
+pub struct BindingEdit {
+    pub index: u64
+    pub text: str
+}
+
+pub fn KeymapFile.replace_bindings(
+    mut f: KeymapFile,
+    layer: u64,
+    edits: Vec<BindingEdit>,
+) -> () fails { EditError } {
+    if edits.len() == 0 { return }
+    if layer >= f.layers.len() { fail EditError.OutOfRange }
+    let layer_spans = f.layers[layer].spans
+    let count = layer_spans.len()
+    let seen = Vec.new<bool>()
+    let i: u64 = 0
+    while i < count { seen.push(false); i += 1 }
+    // validate and build planned (range, text)
+    let ranges = Vec.new<Span>()
+    let texts = Vec.new<str>()
+    for edit in edits {
+        let trimmed = edit.text.trim()
+        acceptable_binding(trimmed)?
+        if edit.index >= count { fail EditError.OutOfRange }
+        if seen[edit.index] { fail EditError.Unstable }
+        seen[edit.index] = true
+        ranges.push(layer_spans[edit.index])
+        texts.push(trimmed.clone())
+    }
+    // sort descending by range.start (simple insertion sort)
+    let n = ranges.len()
+    let a: u64 = 1
+    while a < n {
+        let pos = a
+        let r = ranges[pos]
+        let t = texts[pos].clone()
+        let j = pos
+        while j > 0 && ranges[j - 1].start < r.start {
+            ranges[j] = ranges[j - 1]
+            texts[j] = texts[j - 1].clone()
+            j -= 1
+        }
+        ranges[j] = r
+        texts[j] = t
+        a += 1
+    }
+    let next = f.source.clone()
+    // Build with replacements applied in descending offset order;
+    // because replaces are offsets into the original source, assemble from the end.
+    let out = ""
+    let cursor = next.len()
+    let k: u64 = 0
+    while k < n {
+        let range = ranges[k]
+        // Append bytes after range.end up to cursor in reverse-order accumulation is awkward
+        // with str; collect pieces in a Vec and join at the end.
+        let _ = range
+        k += 1
+    }
+    // Simpler: apply replacements in ascending order, tracking length delta.
+    let edits_sorted = Vec.new<Span>()
+    let texts_sorted = Vec.new<str>()
+    let m = ranges.len()
+    let q: u64 = 0
+    while q < m {
+        edits_sorted.push(ranges[m - 1 - q])
+        texts_sorted.push(texts[m - 1 - q].clone())
+        q += 1
+    }
+    let mut_source = f.source.clone()
+    let delta: i64 = 0
+    for e in 0..m {
+        let range = edits_sorted[e]
+        let text = texts_sorted[e]
+        let start = (range.start.to_i64() + delta).to_u64()
+        let end = (range.end.to_i64() + delta).to_u64()
+        mut_source = splice_range(mut_source, Span { start, end }, text)
+        delta += text.len().to_i64() - (range.end - range.start).to_i64()
+    }
+    let parsed = KeymapFile.parse(mut_source) catch {
+        _ => fail EditError.Unstable
+    }
+    if parsed.layers.len() != f.layers.len() { fail EditError.Unstable }
+    if parsed.layers[layer].spans.len() != count { fail EditError.Unstable }
+    for edit in edits {
+        let trimmed = edit.text.trim()
+        let got = match parsed.binding(layer, edit.index) {
+            .Some(text) => text
+            .None => fail EditError.Unstable
+        }
+        if got != trimmed { fail EditError.Unstable }
+    }
+    let j2: u64 = 0
+    while j2 < count {
+        if !seen[j2] {
+            let before = f.binding(layer, j2)
+            let after = parsed.binding(layer, j2)
+            if !option_str_eq(before, after) { fail EditError.Unstable }
+        }
+        j2 += 1
+    }
+    let other: u64 = 0
+    while other < f.layers.len() {
+        if other != layer {
+            if parsed.layers[other].spans.len() != f.layers[other].spans.len() {
+                fail EditError.Unstable
+            }
+            let k2: u64 = 0
+            while k2 < f.layers[other].spans.len() {
+                let before = f.binding(other, k2)
+                let after = parsed.binding(other, k2)
+                if !option_str_eq(before, after) { fail EditError.Unstable }
+                k2 += 1
+            }
+        }
+        other += 1
+    }
+    // Outside bytes: first range start and last range end in the original source.
+    let first_start = layer_spans[edits_min_index(layer_spans, texts_sorted, edits_sorted)].start
+    let _ = first_start
+    // Check the untouched prefix and suffix.
+    let min_start = min_span_start(edits_sorted)
+    let max_end = max_span_end(edits_sorted)
+    let tail_len = f.source.len() - max_end
+    let prefix_ok = bytes_equal_prefix(f.source, parsed.source, min_start)
+    let suffix_ok = bytes_equal_suffix(f.source, parsed.source, max_end, tail_len)
+    if !prefix_ok || !suffix_ok { fail EditError.Unstable }
+    f.source = parsed.source
+    f.layers = parsed.layers
+    f.directives = parsed.directives
+}
+
+fn edits_min_index(spans: Vec<Span>, texts: Vec<str>, sorted: Vec<Span>) -> u64 {
+    let _ = spans
+    let _ = texts
+    let _ = sorted
+    0u64
+}
+
+fn min_span_start(spans: Vec<Span>) -> u64 {
+    let mut_best: u64 = std.u64.MAX
+    for s in spans {
+        if s.start < mut_best { mut_best = s.start }
+    }
+    mut_best
+}
+
+fn max_span_end(spans: Vec<Span>) -> u64 {
+    let mut_best: u64 = 0
+    for s in spans {
+        if s.end > mut_best { mut_best = s.end }
+    }
+    mut_best
+}
+
+fn bytes_equal_prefix(a: str, b: str, n: u64) -> bool {
+    if a.len() < n || b.len() < n { return false }
+    let i: u64 = 0
+    while i < n {
+        if a.byte(i) != b.byte(i) { return false }
+        i += 1
+    }
+    true
+}
+
+fn bytes_equal_suffix(a: str, b: str, a_end: u64, len: u64) -> bool {
+    if a_end > a.len() || b.len() < len || a.len() - a_end != len { return false }
+    let b_start = b.len() - len
+    let i: u64 = 0
+    while i < len {
+        if a.byte(a_end + i) != b.byte(b_start + i) { return false }
+        i += 1
+    }
+    true
+}
+
+fn layer_names(f: KeymapFile) -> Vec<str> {
+    let out = Vec.new<str>()
+    for layer in f.layers { out.push(layer.name.clone()) }
+    out
+}
+
+fn same_names(f: KeymapFile, names: Vec<str>) -> bool {
+    if f.layers.len() != names.len() { return false }
+    let i: u64 = 0
+    while i < names.len() {
+        if f.layers[i].name != names[i] { return false }
+        i += 1
+    }
+    true
+}
+
+fn indented_property(source: str, property: Span) -> str {
+    let line_start: u64 = 0
+    let i: u64 = property.start
+    while i > 0 {
+        if source.byte(i - 1) == '\n' {
+            line_start = i
+            break
+        }
+        i -= 1
+    }
+    // Only keep the line prefix when it is indentation; on a one-line source
+    // the earlier code on that line is not part of the property.
+    let j = line_start
+    while j < property.start {
+        let b = source.byte(j)
+        if b != ' ' && b != '\t' { return source[property.start..property.end].clone() }
+        j += 1
+    }
+    source[line_start..property.end].clone()
+}
+
+fn insert_before_close(node_text: str, insertion: str) -> Option<str> {
+    if node_text.len() == 0 { return .None }
+    let close = node_text.len() - 1
+    let found = false
+    let i = node_text.len()
+    while i > 0 {
+        if node_text.byte(i - 1) == '}' {
+            let _ = close
+            let _ = found
+            // use local shadow semantics by returning from here
+            let out = ""
+            out.push(node_text[..i - 1])
+            if out.len() > 0 && out.byte(out.len() - 1) != '\n' { out.push("\n") }
+            out.push(insertion)
+            if insertion.len() == 0 || insertion.byte(insertion.len() - 1) != '\n' { out.push("\n") }
+            out.push(node_text[i - 1..])
+            return .Some(out)
+        }
+        i -= 1
+    }
+    .None
+}
+
+fn layer_notice(f: KeymapFile, layer: u64) -> LayerNotice {
+    let count = f.layers.len()
+    let edges = Vec.new<Vec<u64>>()
+    let i: u64 = 0
+    while i < count {
+        edges.push(Vec.new<u64>())
+        i += 1
+    }
+    let from: u64 = 0
+    while from < count {
+        let idx: u64 = 0
+        while idx < f.layers[from].spans.len() {
+            if f.binding(from, idx) is .Some(binding) {
+                if binding_target(binding) is .Some(to) {
+                    if to < count { edges[from].push(to) }
+                }
+            }
+            idx += 1
+        }
+        from += 1
+    }
+    let reach = reaches(edges, 0u64)
+    let back = reaches(edges, layer)
+    LayerNotice {
+        reachable_from_base: layer < count && reach[layer]
+        returns_to_base: layer < count && count > 0 && back[0]
+    }
+}
+
+fn binding_target(binding: str) -> Option<u64> {
+    let cleaned = with_comments_removed(binding)
+    let parts = split_whitespace(cleaned)
+    if parts.len() < 2 { return .None }
+    let behavior = parts[0]
+    if !(behavior == "&mo" || behavior == "&to" || behavior == "&tog" || behavior == "&lt") {
+        return .None
+    }
+    let parsed = try { std.num.parse_u64(parts[1])? } catch { _ => return .None }
+    .Some(parsed)
+}
+
+fn reaches(edges: Vec<Vec<u64>>, start: u64) -> Vec<bool> {
+    let seen = Vec.new<bool>()
+    let i: u64 = 0
+    while i < edges.len() {
+        seen.push(false)
+        i += 1
+    }
+    if start >= edges.len() { return seen }
+    let stack = Vec.new<u64>()
+    seen[start] = true
+    stack.push(start)
+    while stack.len() > 0 {
+        let node = stack.pop() catch { std.NotFound { .. } => break }
+        for next in edges[node] {
+            if !seen[next] {
+                seen[next] = true
+                stack.push(next)
+            }
+        }
+    }
+    seen
+}
+
+pub fn KeymapFile.fill_layer(
+    mut f: KeymapFile,
+    target: u64,
+    source: u64,
+) -> LayerNotice fails { EditError } {
+    if target >= f.layers.len() || source >= f.layers.len() { fail EditError.OutOfRange }
+    if target == source || f.layers[target].spans.len() > 0u64 || f.layers[source].spans.len() == 0u64 {
+        fail EditError.Unavailable
+    }
+    let bindings_property = match f.layers[source].bindings_property {
+        .Some(span) => span
+        .None => fail EditError.Unavailable
+    }
+    let node = f.layers[target].node
+    let status = f.layers[target].status_property
+    let names = layer_names(f)
+    let copied = Vec.new<str>()
+    let i: u64 = 0
+    while i < f.layers[source].spans.len() {
+        copied.push(f.binding(source, i) ?? "")
+        i += 1
+    }
+    let node_text_orig = f.source[node.start..node.end].clone()
+    let node_text = match status {
+        .Some(st) => {
+            if st.start >= node.start && st.end <= node.end {
+                splice_range(node_text_orig, Span { start: st.start - node.start, end: st.end - node.start }, "")
+            } else {
+                node_text_orig.clone()
+            }
+        }
+        .None => node_text_orig.clone()
+    }
+    let bindings_line = indented_property(f.source, bindings_property)
+    let new_node = match insert_before_close(node_text, bindings_line) {
+        .Some(text) => text
+        .None => fail EditError.Unstable
+    }
+    let next = splice_range(f.source, node, new_node)
+    let parsed = KeymapFile.parse(next) catch { _ => fail EditError.Unstable }
+    if !outside_matches(f.source, parsed.source, node) { fail EditError.Unstable }
+    if !same_names(parsed, names) { fail EditError.Unstable }
+    if !(parsed.layers.len() > target && !parsed.layers[target].reserved
+        && parsed.layers[target].spans.len() == copied.len()) {
+        fail EditError.Unstable
+    }
+    let k: u64 = 0
+    while k < copied.len() {
+        if parsed.binding(target, k) != .Some(copied[k].clone()) { fail EditError.Unstable }
+        k += 1
+    }
+    f.source = parsed.source
+    f.layers = parsed.layers
+    f.directives = parsed.directives
+    layer_notice(f, target)
+}
+
+pub fn KeymapFile.rename_layer(
+    mut f: KeymapFile,
+    layer: u64,
+    display_name_in: str,
+) -> () fails { EditError } {
+    let display_name = display_name_in.trim()
+    if display_name.len() == 0 || contains_any(display_name, "\"\\\n\r<>;{}") {
+        fail EditError.Rejected { message: "a binding must be a behavior or a macro call, with no < > ; or newline" }
+    }
+    if layer >= f.layers.len() { fail EditError.OutOfRange }
+    let value = match f.layers[layer].display_value {
+        .Some(v) => v
+        .None => fail EditError.Unavailable
+    }
+    let current = if value.end <= f.source.len() { f.source[value.start..value.end].clone() } else { "" }
+    let quoted = if current.len() > 0 && current.byte(0) == '"' {
+        "\"${display_name}\""
+    } else {
+        display_name.clone()
+    }
+    if current == quoted { return }
+    let was_reserved = f.layers[layer].reserved
+    let count = f.layers[layer].spans.len()
+    let node_name = f.layers[layer].name.clone()
+    let names = layer_names(f)
+    let next = splice_range(f.source, value, quoted)
+    let parsed = KeymapFile.parse(next) catch { _ => fail EditError.Unstable }
+    if !outside_matches(f.source, parsed.source, value) { fail EditError.Unstable }
+    if !same_names(parsed, names) { fail EditError.Unstable }
+    if !(parsed.layers.len() > layer
+        && parsed.layers[layer].display_name == .Some(display_name.clone())
+        && parsed.layers[layer].name == node_name
+        && parsed.layers[layer].reserved == was_reserved
+        && parsed.layers[layer].spans.len() == count) {
+        fail EditError.Unstable
+    }
+    f.source = parsed.source
+    f.layers = parsed.layers
+    f.directives = parsed.directives
+}
+
+fn contains_any(text: str, chars: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        let j: u64 = 0
+        while j < chars.len() {
+            if b == chars.byte(j) { return true }
+            j += 1
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn KeymapFile.clear_layer(
+    mut f: KeymapFile,
+    layer: u64,
+    blank: BlankBinding,
+) -> LayerNotice fails { EditError } {
+    if layer >= f.layers.len() { fail EditError.OutOfRange }
+    if f.layers[layer].spans.len() == 0u64 { fail EditError.Unavailable }
+    let text = match blank {
+        .Trans => "&trans"
+        .None => "&none"
+    }
+    let spans = f.layers[layer].spans
+    let node = f.layers[layer].node
+    let names = layer_names(f)
+    let next = f.source.clone()
+    let i = spans.len()
+    let mutable_next = next
+    while i > 0 {
+        mutable_next = splice_range(mutable_next, spans[i - 1], text)
+        i -= 1
+    }
+    let parsed = KeymapFile.parse(mutable_next) catch { _ => fail EditError.Unstable }
+    if !outside_matches(f.source, parsed.source, node) { fail EditError.Unstable }
+    if !same_names(parsed, names) { fail EditError.Unstable }
+    if !(parsed.layers.len() > layer && parsed.layers[layer].spans.len() == spans.len()) {
+        fail EditError.Unstable
+    }
+    let k: u64 = 0
+    while k < spans.len() {
+        if parsed.binding(layer, k) != .Some(text.clone()) { fail EditError.Unstable }
+        k += 1
+    }
+    f.source = parsed.source
+    f.layers = parsed.layers
+    f.directives = parsed.directives
+    layer_notice(f, layer)
+}
+
+pub fn KeymapFile.restore(mut f: KeymapFile, source: str) -> () fails { ParseError } {
+    let parsed = KeymapFile.parse(source)?
+    f.source = parsed.source
+    f.layers = parsed.layers
+    f.directives = parsed.directives
+}
+
+pub fn KeymapFile.write(f: KeymapFile, path: str) -> () needs { std.sys.Fs } fails { SaveError } {
+    let bytes = std.bytes.of_str(f.source)
+    std.sys.Fs.write_atomic(path, bytes) catch {
+        std.sys.IoError { .. } => fail SaveError { message: "could not write the keymap" }
+    }
+}
+
+pub fn KeymapFile.write_if_unchanged(
+    f: KeymapFile,
+    path: str,
+    expected: str,
+) -> () needs { std.sys.Fs } fails { SaveError } {
+    let current = std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } => fail SaveError { message: "the file changed on disk since it was loaded" }
+    }
+    let expected_bytes = std.bytes.of_str(expected)
+    if !bytes_eq(current, expected_bytes) {
+        fail SaveError { message: "the file changed on disk since it was loaded" }
+    }
+    let bytes = std.bytes.of_str(f.source)
+    std.sys.Fs.write_atomic(path, bytes) catch {
+        std.sys.IoError { .. } => fail SaveError { message: "could not write the keymap" }
+    }
+}
+
+fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    let i: u64 = 0
+    while i < a.len {
+        if a[i] != b[i] { return false }
+        i += 1
+    }
+    true
+}
