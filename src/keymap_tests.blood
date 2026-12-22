@@ -119,7 +119,7 @@ test "fill rename clear keep bytes outside the layer and do not add nodes" {
         // active layer cannot be filled; missing layer is out of range
         assert try { file.fill_layer(0, 1)?; false } catch { _ => true }
         assert try { file.fill_layer(9, 0)?; false } catch { _ => true }
-        assert try { file.clear_layer(4, .None)?; false } catch { _ => true }
+        assert try { file.clear_layer(5, .None)?; false } catch { _ => true }
     }
 }
 
