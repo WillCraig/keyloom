@@ -1,0 +1,41 @@
+namespace keyloom
+
+test "window view draws welcome, board, previews and close modal headlessly" {
+    let shell = ui.FakeShell {}
+    let welcome = Keyloom.welcome()
+    let w1 = ui.Scene.new<Msg>(1240.0, 760.0)
+    let _ = w1.step_with(welcome, mut shell, ui.OutlineText {}, draw_state)
+    assert w1.node_count() > 0
+
+    let e = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+    e.show_guide = true
+    let k = Keyloom.editor_state(e)
+    let w2 = ui.Scene.new<Msg>(1240.0, 760.0)
+    let _ = w2.step_with(k, mut shell, ui.OutlineText {}, draw_state)
+    assert w2.node_count() > 0
+
+    let e2 = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+    e2.show_guide = false
+    e2.select_key(0)
+    e2.search = "battery"
+    e2.preview_letters(.Colemak)
+    e2.replace_with_stock()
+    e2.close_prompt = true
+    let k2 = Keyloom.editor_state(e2)
+    let w3 = ui.Scene.new<Msg>(1240.0, 760.0)
+    let _ = w3.step_with(k2, mut shell, ui.OutlineText {}, draw_state)
+    assert w3.node_count() > 0
+
+    // every scene state remains renderable after an update re-entry
+    let e3 = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+    e3.show_guide = false
+    e3.select_key(15)
+    e3.mods = ModifierSet.only(0)
+    e3.apply_style(.Tap)
+    e3.preview_transparent()
+    e3.zoom_by(1.25)
+    let k3 = Keyloom.editor_state(e3)
+    let w4 = ui.Scene.new<Msg>(1240.0, 760.0)
+    let _ = w4.step_with(k3, mut shell, ui.OutlineText {}, draw_state)
+    assert w4.node_count() > 0
+}

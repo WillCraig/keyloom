@@ -1,0 +1,511 @@
+namespace keyloom
+
+enum Msg {
+    Noop
+    WelcomePathChanged { value: str }
+    WelcomeOpen
+    KeyClick { index: u64 }
+    BoardLeft
+    BoardRight
+    Undo
+    Redo
+    Save
+    ZoomOut
+    ZoomIn
+    CloseClick
+    CloseRequested
+    CloseKeep
+    CloseDiscard
+    LayerSelect { index: u64 }
+    LayerNameChanged { value: str }
+    LayerRename
+    LayerFill { index: u64 }
+    ClearTrans
+    ClearNone
+    BindingChanged { value: str }
+    SearchChanged { value: str }
+    ApplyFirst
+    Pick { index: u64 }
+    ModToggle { index: u64 }
+    StyleTap
+    StyleSticky
+    StyleHold
+    QuickQwerty
+    QuickDvorak
+    QuickColemak
+    QuickAltGui
+    QuickFn
+    QuickTrans
+    PreviewCancel
+    PreviewApply
+    ReplacePathChanged { value: str }
+    ReplaceFromPath
+    ReplaceStock
+    ReplaceReload
+    ReplaceCancel
+    ReplaceApply
+    GuideDismiss
+}
+
+fn c_canvas() -> ui.Color { ui.Color.srgb(20u8, 20u8, 26u8, 1.0) }
+fn c_bar() -> ui.Color { ui.Color.srgb(28u8, 27u8, 34u8, 1.0) }
+fn c_key() -> ui.Color { ui.Color.srgb(42u8, 40u8, 51u8, 1.0) }
+fn c_key_edge() -> ui.Color { ui.Color.srgb(60u8, 57u8, 72u8, 1.0) }
+fn c_key_chosen() -> ui.Color { ui.Color.srgb(61u8, 52u8, 36u8, 1.0) }
+fn c_accent() -> ui.Color { ui.Color.srgb(226u8, 161u8, 74u8, 1.0) }
+fn c_ink() -> ui.Color { ui.Color.srgb(244u8, 240u8, 230u8, 1.0) }
+fn c_ink_on_accent() -> ui.Color { ui.Color.srgb(26u8, 20u8, 12u8, 1.0) }
+fn c_ink_muted() -> ui.Color { ui.Color.srgb(184u8, 178u8, 166u8, 1.0) }
+fn c_hover() -> ui.Color { ui.Color.srgb(52u8, 49u8, 64u8, 1.0) }
+fn c_scrim() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 0.45) }
+
+fn small_font() -> ui.Font { ui.Font.sized(14.0, ui.FACE_REGULAR) }
+fn keycap_font() -> ui.Font { ui.Font.sized(12.0, ui.FACE_REGULAR) }
+fn title_font() -> ui.Font { ui.Font.sized(14.0, ui.FACE_SEMIBOLD) }
+
+fn base_text_style() -> ui.Style {
+    ui.Style { color: .Some(c_ink()), font: small_font() }
+}
+
+fn button_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_key())
+        hover_bg: .Some(c_hover())
+        pressed_bg: .Some(c_hover())
+        border: .Some(c_key_edge())
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 5.0)
+        color: .Some(c_ink())
+        font: small_font()
+    }
+}
+
+fn tab_active_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_accent())
+        hover_bg: .Some(c_accent())
+        pressed_bg: .Some(c_accent())
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        color: .Some(c_ink_on_accent())
+        font: small_font()
+    }
+}
+
+fn input_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_bar())
+        border: .Some(c_key_edge())
+        border_w: 1.0
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        color: .Some(c_ink())
+        font: small_font()
+    }
+}
+
+fn bar_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_bar())
+        pad: ui.Insets.xy(16.0, 8.0)
+    }
+}
+
+fn field_spec(width: f32, input_sid: ui.StyleId) -> ui.FieldSpec {
+    ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: 32.0 }, font: .Some(small_font()), style: input_sid }
+}
+
+pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
+    let text_sid = v.style(base_text_style())
+    let muted_sid = v.style(ui.Style { color: .Some(c_ink_muted()), font: small_font() })
+    let title_sid = v.style(ui.Style { color: .Some(c_ink()), font: title_font() })
+    let input_sid = v.style(input_style())
+    let button_sid = v.style(button_style())
+    let active_sid = v.style(tab_active_style())
+    let bar_sid = v.style(bar_style())
+    let canvas_sid = v.style(ui.Style { bg: .Some(c_canvas()), color: .Some(c_ink()), font: small_font() })
+    let scrim_sid = v.style(ui.Style { bg: .Some(c_scrim()), overlay: true })
+    let dialog_sid = v.style(ui.Style {
+        bg: .Some(c_bar())
+        border: .Some(c_key_edge())
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.all(18.0)
+    })
+
+    if s.screen is .Welcome {
+        v.col("welcome", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0), style: canvas_sid }, |mut v| {
+            v.text("welcome-heading", "Open a keymap", text_sid)
+            v.field("welcome-path", "Keymap path", s.welcome.path, field_spec(520.0, input_sid), |move value| Msg.WelcomePathChanged { value })
+            v.button_styled("open-keymap", "Open", button_sid, Msg.WelcomeOpen)
+            v.text("welcome-status", s.welcome.status, text_sid)
+        })
+        return
+    }
+
+    let ed = s.editor
+    v.stack("root", ui.Box { w: .Fill, h: .Fill, style: canvas_sid }, |mut v| {
+        v.col("editor-root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: canvas_sid }, |mut v| {
+            if ed.show_guide {
+                v.col("guide", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets.xy(16.0, 8.0), style: bar_sid }, |mut v| {
+                    let steps = guide_steps()
+                    let i: u64 = 0
+                    while i < 4u64 {
+                        v.text("guide-step-${i + 1u64}", steps[i], text_sid)
+                        i += 1
+                    }
+                    v.button_styled("guide-dismiss", "Dismiss", button_sid, Msg.GuideDismiss)
+                })
+            }
+
+            // Toolbar: file name, layer tabs, actions
+            v.row("toolbar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 12.0), style: bar_sid }, |mut v| {
+                let file_name = file_name_of(ed.path) ?? "keymap"
+                v.text("file-name", file_name, text_sid)
+                let index: u64 = 0
+                while index < ed.keymap.layers.len() {
+                    let layer = ed.keymap.layers[index]
+                    let name = match layer.display_name {
+                        .Some(d) => d.clone()
+                        .None => layer.name.clone()
+                    }
+                    let sid = if index == ed.layer { active_sid } else { button_sid }
+                    v.button_styled("layer-${index}", name, sid, Msg.LayerSelect { index })
+                    index += 1
+                }
+                v.button_styled("undo", "Undo", button_sid, Msg.Undo)
+                v.button_styled("redo", "Redo", button_sid, Msg.Redo)
+                v.button_styled("save", "Save", button_sid, Msg.Save)
+                v.button_styled("zoom-out", "Zoom out", button_sid, Msg.ZoomOut)
+                v.button_styled("zoom-in", "Zoom in", button_sid, Msg.ZoomIn)
+                v.button_styled("close", "Close", button_sid, Msg.CloseClick)
+            })
+            v.row("status-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 4.0), style: bar_sid }, |mut v| {
+                v.text_box("status", ed.status, .Fill, .Hug, text_sid)
+            })
+
+            // Layer actions
+            v.row("layer-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0), style: bar_sid }, |mut v| {
+                v.field("layer-name", "Layer name", ed.layer_name, field_spec(160.0, input_sid), |move value| Msg.LayerNameChanged { value })
+                v.button_styled("layer-rename", "Rename", button_sid, Msg.LayerRename)
+                if ed.layer < ed.keymap.layers.len() && ed.keymap.layers[ed.layer].spans.len() == 0u64 {
+                    let index: u64 = 0
+                    while index < ed.keymap.layers.len() {
+                        if index != ed.layer && ed.keymap.layers[index].spans.len() > 0u64 {
+                            let item = ed.keymap.layers[index]
+                            let name = match item.display_name {
+                                .Some(d) => d.clone()
+                                .None => item.name.clone()
+                            }
+                            v.button_styled("fill-from-${index}", "Fill from ${name}", button_sid, Msg.LayerFill { index })
+                        }
+                        index += 1
+                    }
+                } else {
+                    v.button_styled("clear-trans", "Clear to transparent", button_sid, Msg.ClearTrans)
+                    v.button_styled("clear-none", "Clear to none", button_sid, Msg.ClearNone)
+                }
+            })
+
+            // Quick layout actions
+            v.row("quick-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0), style: bar_sid }, |mut v| {
+                v.button_styled("quick-qwerty", "QWERTY", button_sid, Msg.QuickQwerty)
+                v.button_styled("quick-dvorak", "Dvorak", button_sid, Msg.QuickDvorak)
+                v.button_styled("quick-colemak", "Colemak", button_sid, Msg.QuickColemak)
+                v.button_styled("quick-alt-gui", "Alt/Gui", button_sid, Msg.QuickAltGui)
+                if ed.function_row_available() {
+                    v.button_styled("quick-fn", "Function row", button_sid, Msg.QuickFn)
+                }
+                v.button_styled("quick-trans", "Transparent", button_sid, Msg.QuickTrans)
+            })
+
+            // Replace actions
+            v.row("replace-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0), style: bar_sid }, |mut v| {
+                v.field("replace-path", "Replace from path", ed.replace_path, field_spec(320.0, input_sid), |move value| Msg.ReplacePathChanged { value })
+                v.button_styled("replace-from", "Replace from…", button_sid, Msg.ReplaceFromPath)
+                v.button_styled("replace-stock", "Restore bundled V3.0 stock", button_sid, Msg.ReplaceStock)
+                v.button_styled("replace-reload", "Reload from disk", button_sid, Msg.ReplaceReload)
+            })
+
+            if ed.preview is .Some(preview) {
+                v.col("quick-preview", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets.xy(16.0, 8.0), style: bar_sid }, |mut v| {
+                    v.row("preview-actions", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                        v.button_styled("preview-cancel", "Cancel", button_sid, Msg.PreviewCancel)
+                        v.button_styled("preview-apply", "Apply", button_sid, Msg.PreviewApply)
+                    })
+                    v.scroll("preview-rows", ui.Box { w: .Fill, h: .Hug, max_h: 180.0, gap: 4.0 }, |mut v| {
+                        for edit in preview.changes {
+                            v.text("preview-change-${edit.index}", edit.label(), text_sid)
+                        }
+                        for edit in preview.unchanged {
+                            v.text("preview-keep-${edit.index}", edit.label(), text_sid)
+                        }
+                    })
+                })
+            }
+
+            if ed.replacement is .Some(pending) {
+                v.col("replace-preview", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets.xy(16.0, 8.0), style: bar_sid }, |mut v| {
+                    v.row("preview-actions-replace", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                        v.button_styled("replace-cancel", "Cancel", button_sid, Msg.ReplaceCancel)
+                        v.button_styled("replace-apply", "Replace open keymap", button_sid, Msg.ReplaceApply)
+                    })
+                    v.scroll("replace-rows", ui.Box { w: .Fill, h: .Hug, max_h: 180.0, gap: 4.0 }, |mut v| {
+                        v.text("replace-source", "From: ${pending.source}", text_sid)
+                        v.text("replace-dest", "Into: ${ed.path}. Save writes this file.", text_sid)
+                        for layer in pending.preview.layers {
+                            v.text("replace-layer-${layer.index}", layer.label(), text_sid)
+                        }
+                        let shown: u64 = 0
+                        for change in pending.preview.bindings {
+                            if shown < REPLACE_ROW_CAP {
+                                v.text("replace-change-${change.layer}-${change.index}", change.label(), text_sid)
+                                shown += 1
+                            }
+                        }
+                        let count = if pending.preview.bindings.len() > REPLACE_ROW_CAP {
+                            "${pending.preview.bindings.len()} binding changes, ${pending.preview.layers.len()} layer changes. Showing the first ${REPLACE_ROW_CAP}."
+                        } else {
+                            "${pending.preview.bindings.len()} binding changes, ${pending.preview.layers.len()} layer changes."
+                        }
+                        v.text("replace-count", count, text_sid)
+                    })
+                })
+            }
+
+            // Board scroll and painted keycaps
+            let unit = ed.scale * UNIT
+            let (extent_w, extent_h) = ed.layout.extent()
+            let board_w = extent_w * unit + PAD * 2.0
+            let board_h = extent_h * unit + PAD * 2.0
+            v.scroll("board", ui.Box { w: .Fill, h: .Fill, style: canvas_sid }, |mut v| {
+                v.stack("board-inner", ui.Box { w: .Fixed { pt: board_w }, h: .Fixed { pt: board_h } }, |mut v| {
+                    let index: u64 = 0
+                    while index < ed.layout.len() {
+                        if ed.layout.key_center(index) is .Some((cx, cy)) {
+                            let key = ed.layout.keys[index]
+                            let (label, plain) = ed.keyword_for(index)
+                            let _ = plain
+                            let chosen = ed.selected == .Some(index)
+                            let width = key.w * unit - GAP
+                            let height = key.h * unit - GAP
+                            if width > 0.0 && height > 0.0 {
+                                let left = PAD + cx * unit - width / 2.0
+                                let top = PAD + cy * unit - height / 2.0
+                                let _ = v.paint_rect(ui.PaintRect {
+                                    at: ui.Rect.new(left, top, width, height)
+                                    fill: if chosen { c_key_chosen() } else { c_key() }
+                                    radius: 6.0
+                                    border_w: 1.0
+                                    border_color: if chosen { c_accent() } else { c_key_edge() }
+                                })
+                                if label.len() > 0 {
+                                    let _ = v.paint_text(label, ui.PaintText {
+                                        at: ui.Rect.new(left + 2.0, top + height / 2.0 - 8.0, width - 4.0, 16.0)
+                                        color: c_ink()
+                                        font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+                                    })
+                                }
+                            }
+                        }
+                        index += 1
+                    }
+                })
+                v.on_input(|move ev| {
+                    let ex = ev.x
+                    let ey = ev.y
+                    let mods = ev.mods
+                    match move ev.kind {
+                        .Down { button: .Left, .. } => {
+                            let xu = (ex - PAD) / unit
+                            let yu = (ey - PAD) / unit
+                            if PhysicalLayout.hit_test(ed.layout, xu, yu) is .Some(hit) {
+                                .Send(Msg.KeyClick { index: hit })
+                            } else {
+                                .Take
+                            }
+                        }
+                        .Key { key, .. } => {
+                            if !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift {
+                                if key is .Left { return .Send(Msg.BoardLeft) }
+                                if key is .Right { return .Send(Msg.BoardRight) }
+                            }
+                            if key is .Char { ch } {
+                                if (ch == 'z' || ch == 'Z') && (mods.cmd || mods.ctrl) && !mods.opt {
+                                    if mods.shift { return .Send(Msg.Redo) } else { return .Send(Msg.Undo) }
+                                }
+                            }
+                            .Pass
+                        }
+                        _ => .Pass
+                    }
+                })
+            })
+
+            // Finder, picks, modifiers and Binding field
+            v.col("finder", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0), style: bar_sid }, |mut v| {
+                v.row("find-row", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                    v.text("find-label", "Find", text_sid)
+                    v.field("find-key", "Search keys", ed.search, field_spec(280.0, input_sid), |move value| Msg.SearchChanged { value })
+                    v.button_styled("find-apply-first", "Use first", button_sid, Msg.ApplyFirst)
+                    v.text("hint", HINT, muted_sid)
+                })
+                let matches = ed.search_matches()
+                if matches.len() > 0 {
+                    v.row("picks", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                        let index: u64 = 0
+                        while index < matches.len() {
+                            v.button_styled("pick-${index}", matches[index].title, button_sid, Msg.Pick { index })
+                            index += 1
+                        }
+                    })
+                }
+                v.row("modifier-row", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                    let buttons = EditorState.modifier_buttons()
+                    let index: u64 = 0
+                    while index < buttons.len() {
+                        let b = buttons[index]
+                        let shown = if ed.mods.contains(index) { b.2.clone() } else { b.1.clone() }
+                        v.button_styled(b.0, shown, button_sid, Msg.ModToggle { index })
+                        index += 1
+                    }
+                    v.button_styled("style-tap", "Tap", button_sid, Msg.StyleTap)
+                    v.button_styled("style-sticky", "Sticky", button_sid, Msg.StyleSticky)
+                    v.button_styled("style-hold", "Hold then tap", button_sid, Msg.StyleHold)
+                })
+                v.row("binding-row", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
+                    v.text("binding-label", "Binding", text_sid)
+                    v.field("binding", "Binding", ed.binding, field_spec(360.0, input_sid), |move value| Msg.BindingChanged { value })
+                    if ed.binding_note() is .Some(note) {
+                        v.text("binding-name", note.0, text_sid)
+                        v.text("binding-detail", note.1, muted_sid)
+                    }
+                })
+            })
+        })
+
+        if ed.close_prompt {
+            v.col("close-scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_sid }, |mut v| {
+                v.col("close-prompt", ui.Box { w: .Fixed { pt: 360.0 }, h: .Hug, gap: 12.0, style: dialog_sid }, |mut v| {
+                    v.text("close-title", "Discard unsaved keymap bytes?", title_sid)
+                    v.text("close-body", DISK_UNCHANGED, muted_sid)
+                    v.row("close-buttons", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                        v.button_styled("close-discard", "Discard", button_sid, Msg.CloseDiscard)
+                        v.button_styled("close-keep", "Keep open", button_sid, Msg.CloseKeep)
+                    })
+                })
+            })
+        }
+    })
+}
+
+fn update_state(mut k: Keyloom, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+    match move msg {
+        .Noop => {}
+        .WelcomePathChanged { value } => { k.welcome.path = move value }
+        .WelcomeOpen => {
+            let _ = k.welcome_open_typed()
+        }
+        .KeyClick { index } => { let _ = k.editor.select_key(index) }
+        .BoardLeft => { let _ = k.editor.move_selection(false) }
+        .BoardRight => { let _ = k.editor.move_selection(true) }
+        .Undo => k.editor.undo()
+        .Redo => k.editor.redo()
+        .Save => k.editor.save()
+        .ZoomOut => k.editor.zoom_by(1.0 / ZOOM_STEP)
+        .ZoomIn => k.editor.zoom_by(ZOOM_STEP)
+        .CloseClick | .CloseRequested => {
+            if k.editor.request_close() { cmds.quit() }
+        }
+        .CloseKeep => k.editor.keep_open()
+        .CloseDiscard => {
+            k.editor.close_prompt = false
+            cmds.quit()
+        }
+        .LayerSelect { index } => { let _ = k.editor.select_layer(index) }
+        .LayerNameChanged { value } => { k.editor.layer_name = move value }
+        .LayerRename => k.editor.apply_rename()
+        .LayerFill { index } => k.editor.apply_fill(index)
+        .ClearTrans => k.editor.apply_clear(.Trans)
+        .ClearNone => k.editor.apply_clear(.None)
+        .BindingChanged { value } => { k.editor.binding = move value }
+        .SearchChanged { value } => { k.editor.search = move value }
+        .ApplyFirst => k.editor.apply_first()
+        .Pick { index } => k.editor.apply_pick(index)
+        .ModToggle { index } => k.editor.toggle_modifier(index)
+        .StyleTap => k.editor.apply_style(.Tap)
+        .StyleSticky => k.editor.apply_style(.Sticky)
+        .StyleHold => k.editor.apply_style(.HoldTap)
+        .QuickQwerty => k.editor.preview_letters(.Qwerty)
+        .QuickDvorak => k.editor.preview_letters(.Dvorak)
+        .QuickColemak => k.editor.preview_letters(.Colemak)
+        .QuickAltGui => k.editor.preview_alt_gui()
+        .QuickFn => k.editor.preview_function_row()
+        .QuickTrans => k.editor.preview_transparent()
+        .PreviewCancel => k.editor.cancel_preview()
+        .PreviewApply => k.editor.apply_preview()
+        .ReplacePathChanged { value } => { k.editor.replace_path = move value }
+        .ReplaceFromPath => k.editor.begin_replace_from_path()
+        .ReplaceStock => k.editor.replace_with_stock()
+        .ReplaceReload => k.editor.reload_from_disk()
+        .ReplaceCancel => k.editor.cancel_replace()
+        .ReplaceApply => k.editor.apply_replace()
+        .GuideDismiss => k.editor.dismiss_guide()
+    }
+}
+
+pub fn run_window(move k: Keyloom) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = move k
+    let opened = false
+    let clean = true
+    defer { if !clean { r.abort_turn() } }
+    while !r.should_exit() {
+        clean = false
+        r.sh.clear()
+        r.sh.window(ui.app.MAIN, "keyloom", 1240.0, 760.0)
+        r.sh.on_close(Msg.CloseRequested)
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        draw_state(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    update_state(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        clean = true
+    }
+    0u8
+}

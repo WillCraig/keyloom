@@ -1,11 +1,30 @@
 namespace keyloom
 
 pub fn main() -> u8 {
-    0u8
-}
-
-pub fn probe_bundled() -> u64 {
-    bundled_stock().len()
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        match launch(args) {
+            .Ask => run_window(Keyloom.welcome())
+            .Gui { path } => {
+                match EditorState.open(path) {
+                    .Ok(editor) => run_window(Keyloom.editor_state(move editor))
+                    .Err(message) => {
+                        let _ = std.sys.Stdio.eprintln(message)
+                        1u8
+                    }
+                }
+            }
+            .Finished { code, stdout, stderr } => {
+                if stdout.len() > 0 {
+                    std.sys.Stdio.write_out(stdout) catch { std.sys.IoError { .. } => {} }
+                }
+                if stderr.len() > 0 {
+                    std.sys.Stdio.write_out(stderr) catch { std.sys.IoError { .. } => {} }
+                }
+                if code < 0 { 1u8 } else { code.to_u8() }
+            }
+        }
+    }
 }
 
 test "bundled pieces load" {
