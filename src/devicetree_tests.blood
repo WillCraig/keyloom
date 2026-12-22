@@ -45,7 +45,7 @@ test "devicetree keeps comments inside bindings and macro calls" {
     let spans = c.layers[0].binding_spans
     assert spans.len() == 28
     assert cradio[spans[10].start..spans[10].end] == "HRML(A,        S,         D,         F)"
-    assert cradio[spans[12].start..spans[12].end] == "HRMR(J,        K,         L,        SQT)"
+    assert cradio[spans[13].start..spans[13].end] == "HRMR(J,        K,         L,        SQT)"
     assert c.directives.len() == 5
     assert c.directives[4].text.starts_with("#define HRMR")
     }
