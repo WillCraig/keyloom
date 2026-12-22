@@ -1,0 +1,76 @@
+namespace keyloom
+
+priv fn pic_fixture(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(path)?
+}
+
+priv fn fnv64(bytes: [u8]) -> u64 {
+    let hash: u64 = 0xcbf29ce484222325u64
+    for b in bytes {
+        hash = hash ^ b.to_u64()
+        hash = hash.wrapping_mul(0x00000100000001b3u64)
+    }
+    hash
+}
+
+priv fn hex16(v: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let shift: i64 = 60i64
+    while shift >= 0i64 {
+        let n = (v >> shift.to_u64()) & 15u64
+        out.push(digits[n..n + 1u64].clone())
+        shift -= 4i64
+    }
+    out
+}
+
+test "adler and crc match known vectors" {
+    let empty = Vec.new<u8>()
+    assert adler32(empty) == 1u32
+    let wiki = std.bytes.of_str("Wikipedia")
+    assert adler32(wiki) == 0x11E60398u32
+    let digits = std.bytes.of_str("123456789")
+    assert crc32(digits) == 0xCBF43926u32
+}
+
+test "one key renders to svg and png" {
+    let keymap = KeymapFile.parse("/ { keymap { compatible = \"zmk,keymap\"; base { bindings = < &kp Q >; }; }; };")?
+    let layout = PhysicalLayout.parse("{\"layouts\":{\"LAYOUT\":{\"layout\":[{\"label\":\"Q\",\"x\":0,\"y\":0,\"w\":1,\"h\":1}]}}}")?
+    let pic = draw(keymap, .Some(layout))?
+    assert pic.svg.contains("<svg")
+    assert pic.svg.contains(">Q</text>")
+    assert pic.svg.contains("#2a2833")
+    assert pic.png.len() > 8
+    assert pic.png[0] == 0x89 && pic.png[1] == 0x50
+    assert pic.width == 60 && pic.height == 82
+    // rotated key keeps its legend upright
+    let keymap2 = KeymapFile.parse("/ { keymap { base { bindings = < &kp Q >; }; }; };")?
+    let layout2 = PhysicalLayout.parse("{\"layouts\":{\"LAYOUT\":{\"layout\":[{\"label\":\"Q\",\"x\":1,\"y\":1,\"w\":1,\"h\":1,\"r\":20,\"rx\":1.5,\"ry\":1.5}]}}}")?
+    let pic2 = draw(keymap2, .Some(layout2))?
+    assert pic2.svg.contains("rotate(20 ")
+    assert pic2.svg.contains(">Q</text>")
+    assert pic2.png.len() > 8
+}
+
+test "stock and mouse render to the existing golden svg and png" {
+    provide { std.sys.Host } {
+        for entry in [["adv360/stock.keymap", "stock"], ["adv360/mouse.keymap", "mouse"]] {
+            let kmap = KeymapFile.parse(pic_fixture("fixtures/${entry[0]}")?)?
+            let layout = PhysicalLayout.parse(pic_fixture("fixtures/adv360/info.json")?)?
+            let pic = draw(kmap, .Some(layout))?
+            let snap = pic_fixture("crates/keyloom/tests/snapshots/render_golden__${entry[1]}_layout_svg.snap")?
+            let marker = "\n---\n"
+            let idx = snap.find(marker)?
+            let expected = snap[idx + marker.len()..].clone()
+            assert pic.svg == expected
+            let expected_manifest = if entry[1] == "stock" {
+                "width=536\nheight=2072\nsvg_bytes=71960\npng_bytes=3334166\npng_fnv=3b89de35234b3dc3\n"
+            } else {
+                "width=536\nheight=2072\nsvg_bytes=71979\npng_bytes=3334166\npng_fnv=3b89de35234b3dc3\n"
+            }
+            let manifest = "width=${pic.width}\nheight=${pic.height}\nsvg_bytes=${pic.svg.len()}\npng_bytes=${pic.png.len()}\npng_fnv=${hex16(fnv64(pic.png))}\n"
+            assert manifest == expected_manifest
+        }
+    }
+}
