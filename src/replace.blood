@@ -1,0 +1,140 @@
+namespace keyloom
+
+pub struct BindingChange {
+    pub layer: u64
+    pub layer_name: str
+    pub index: u64
+    pub from: str
+    pub to: str
+}
+
+pub fn BindingChange.label(c: BindingChange) -> str {
+    "${c.layer_name} key ${c.index}: ${or_none(c.from)} -> ${or_none(c.to)}"
+}
+
+@derive(Copy, Eq)
+pub enum LayerChangeKind {
+    Added
+    Removed
+    Renamed
+}
+
+pub struct LayerChange {
+    pub index: u64
+    pub kind: LayerChangeKind
+    pub from: str
+    pub to: str
+}
+
+pub fn LayerChange.label(c: LayerChange) -> str {
+    match c.kind {
+        .Added => "Layer ${c.index} added: ${c.to}"
+        .Removed => "Layer ${c.index} removed: ${c.from}"
+        .Renamed => "Layer ${c.index} renamed: ${c.from} -> ${c.to}"
+    }
+}
+
+pub struct ReplacePreview {
+    pub candidate: KeymapFile
+    pub bindings: Vec<BindingChange>
+    pub layers: Vec<LayerChange>
+    pub identical: bool
+    pub before: str
+}
+
+pub fn ReplacePreview.change_count(p: ReplacePreview) -> u64 {
+    p.bindings.len() + p.layers.len()
+}
+
+pub fn replace_preview(current: KeymapFile, candidate: KeymapFile) -> ReplacePreview {
+    let shared = if current.layers.len() < candidate.layers.len() {
+        current.layers.len()
+    } else {
+        candidate.layers.len()
+    }
+    let bindings = Vec.new<BindingChange>()
+    let layers = Vec.new<LayerChange>()
+    let index: u64 = 0
+    while index < shared {
+        let from_name = layer_label(current.layers[index])
+        let to_name = layer_label(candidate.layers[index])
+        if from_name != to_name {
+            layers.push(LayerChange {
+                index
+                kind: .Renamed
+                from: from_name.clone()
+                to: to_name.clone()
+            })
+        }
+        let before_len = current.layers[index].spans.len()
+        let after_len = candidate.layers[index].spans.len()
+        let count = if before_len > after_len { before_len } else { after_len }
+        let key: u64 = 0
+        while key < count {
+            let from = current.binding(index, key) ?? ""
+            let to = candidate.binding(index, key) ?? ""
+            if from != to {
+                bindings.push(BindingChange {
+                    layer: index
+                    layer_name: to_name.clone()
+                    index: key
+                    from
+                    to
+                })
+            }
+            key += 1
+        }
+        index += 1
+    }
+    let ci = shared
+    while ci < candidate.layers.len() {
+        layers.push(LayerChange {
+            index: ci
+            kind: .Added
+            from: ""
+            to: layer_label(candidate.layers[ci])
+        })
+        ci += 1
+    }
+    let ri = shared
+    while ri < current.layers.len() {
+        layers.push(LayerChange {
+            index: ri
+            kind: .Removed
+            from: layer_label(current.layers[ri])
+            to: ""
+        })
+        ri += 1
+    }
+    ReplacePreview {
+        identical: current.source == candidate.source
+        candidate: KeymapFile.clone_file(candidate)
+        bindings
+        layers
+        before: current.source.clone()
+    }
+}
+
+pub fn KeymapFile.apply_replace(
+    mut f: KeymapFile,
+    preview: ReplacePreview,
+) -> () fails { EditError } {
+    if f.source != preview.before { fail EditError.Unstable }
+    let parsed = KeymapFile.parse(preview.candidate.source) catch {
+        _ => fail EditError.Unstable
+    }
+    f.source = parsed.source
+    f.layers = parsed.layers
+    f.directives = parsed.directives
+}
+
+fn layer_label(layer: Layer) -> str {
+    match layer.display_name {
+        .Some(name) => name.clone()
+        .None => layer.name.clone()
+    }
+}
+
+fn or_none(text: str) -> str {
+    if text.len() == 0 { "(none)" } else { text.clone() }
+}

@@ -1,26 +1,19 @@
 #!/usr/bin/env bash
-# Headless suite for the keymap crate, the file commands, render goldens,
-# and the Rune editor. This does not open a window and does not start Xvfb.
-# Extra arguments are passed to cargo test, after `--` when cargo requires it:
-#   bash script/test.sh search_enter
-#   bash script/test.sh -- --test-threads=1
+# Headless Blood suite: parser, file commands, render goldens, editor state,
+# headless window rendering and the agent skill. It does not open a window.
+# Extra arguments are passed to `blood test`:
+#   bash script/test.sh -k render
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-# Prove the suite does not need a display server. Rune's editor tests drive
-# Runtime<Keyloom> directly; the headless binary smoke renders offscreen.
 unset DISPLAY || true
 unset WAYLAND_DISPLAY || true
-
-profile="${KEYLOOM_PROFILE:-}"
-if [[ -z "$profile" && "${CI:-}" == "true" ]]; then
-  profile="ci"
+export PATH="$HOME/.blood/bin:$PATH"
+if [[ "$(uname -s)" == "Linux" && -z "${BLOOD_CC:-}" ]]; then
+  export BLOOD_CC="$root/script/blood-cc.sh"
 fi
 
-args=(test --workspace --all-targets)
-if [[ -n "$profile" && "$profile" != "dev" ]]; then
-  args+=(--profile "$profile")
-fi
-
-cargo "${args[@]}" "$@"
+blood pkg fetch
+blood check
+blood test "$@"

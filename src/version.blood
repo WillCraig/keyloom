@@ -1,0 +1,66 @@
+namespace keyloom
+
+/// Checked-in version baseline (AGENTS.md "Versioning (hard rule)"):
+/// MAJOR.MINOR line and the commit where it started.
+pub const VERSION_MAJOR_MINOR: str = "0.1"
+pub const VERSION_BASELINE_COMMIT: str = "4c70bb0016e4bd3497456909bb449826387c5722"
+pub const VERSION_STARTING_PATCH: u64 = 1u64
+
+pub fn compute_patch(starting_patch: u64, count_c: u64, count_b: u64) -> u64 {
+    starting_patch.saturating_add(count_c).saturating_sub(count_b)
+}
+
+pub fn compute_version(major_minor: str, starting_patch: u64, count_c: u64, count_b: u64) -> str {
+    "${major_minor}.${compute_patch(starting_patch, count_c, count_b)}"
+}
+
+fn run_git(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    for a in args { std.sys.arg(mut cmd, a) }
+    let out = try { std.sys.Process.run(cmd)? } catch { _ => return .None }
+    .Some(out.stdout.trim().clone())
+}
+
+fn first_parent_count(commit: str) -> Option<u64> needs { std.sys.Process } {
+    let out = run_git(["rev-list", "--first-parent", "--count", commit.clone()])?
+    let parsed = std.num.parse_u64(out) catch { _ => return .None }
+    .Some(parsed)
+}
+
+fn resolve_main_ref() -> str needs { std.sys.Process } {
+    if run_git(["rev-parse", "--verify", "origin/main"]) is .Some(_) { return "origin/main" }
+    if run_git(["rev-parse", "--verify", "main"]) is .Some(_) { return "main" }
+    "main"
+}
+
+fn is_on_main_chain(commit: str, main_ref: str) -> Option<bool> needs { std.sys.Process } {
+    let sha = run_git(["rev-parse", commit.clone()])?
+    let chain = run_git(["rev-list", "--first-parent", main_ref.clone()])?
+    for line in chain.lines() {
+        if line.trim() == sha { return .Some(true) }
+    }
+    .Some(false)
+}
+
+pub fn resolve_version() -> Option<str> needs { std.sys.Process } {
+    let count_b = first_parent_count(VERSION_BASELINE_COMMIT)?
+    let main_ref = resolve_main_ref()
+    if is_on_main_chain("HEAD", main_ref.clone()) == .Some(true) {
+        let count_c = first_parent_count("HEAD")?
+        return .Some(compute_version(VERSION_MAJOR_MINOR, VERSION_STARTING_PATCH, count_c, count_b))
+    }
+    let base = run_git(["merge-base", "HEAD", main_ref.clone()])?
+    let count_base = first_parent_count(base)?
+    .Some(compute_version(VERSION_MAJOR_MINOR, VERSION_STARTING_PATCH, count_base + 1u64, count_b))
+}
+
+pub fn version() -> str needs { std.sys.Process } {
+    resolve_version() ?? "${VERSION_MAJOR_MINOR}.0+unknown"
+}
+
+pub fn git_sha() -> Option<str> needs { std.sys.Process } {
+    match run_git(["rev-parse", "--short=7", "HEAD"]) {
+        .Some(sha) => if sha.len() > 0 { .Some(sha) } else { .None }
+        .None => .None
+    }
+}

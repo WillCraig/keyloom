@@ -1,0 +1,186 @@
+namespace keyloom
+
+pub const BUNDLED_STOCK_SOURCE_TEXT: str = r#"#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/bt.h>
+#include <dt-bindings/zmk/rgb.h>
+#include <dt-bindings/zmk/stp.h>
+#include <dt-bindings/zmk/backlight.h>
+#include <dt-bindings/zmk/pointing.h>
+
+/ {
+    behaviors {
+      #include "macros.dtsi"
+      #include "version.dtsi"
+
+      hm: homerow_mods {
+          compatible = "zmk,behavior-hold-tap";
+          label = "HOMEROW_MODS";
+          #binding-cells = <2>;
+          tapping-term-ms = <200>;
+          quick_tap_ms = <175>;
+          flavor = "tap-preferred";
+          bindings = <&kp>, <&kp>;
+      };
+    };
+
+  keymap {
+    compatible = "zmk,keymap";
+
+    default_layer {
+      display-name = "Base";
+      bindings = <
+        &kp EQUAL &kp N1    &kp N2   &kp N3   &kp N4     &kp N5 &tog 1                                                           &mo 3 &kp N6 &kp N7 &kp N8    &kp N9   &kp N0   &kp MINUS
+        &kp TAB   &kp Q     &kp W    &kp E    &kp R      &kp T  &none                                                            &none &kp Y  &kp U  &kp I     &kp O    &kp P    &kp BSLH
+        &kp ESC   &kp A     &kp S    &kp D    &kp F      &kp G  &none           &kp LCTRL &kp LALT &kp LGUI  &kp RCTRL           &none &kp H  &kp J  &kp K     &kp L    &kp SEMI &kp SQT
+        &kp LSHFT &kp Z     &kp X    &kp C    &kp V      &kp B                            &kp HOME &kp PG_UP                           &kp N  &kp M  &kp COMMA &kp DOT  &kp FSLH &kp RSHFT
+        &mo 2     &kp GRAVE &kp CAPS &kp LEFT &kp RIGHT                &kp BSPC &kp DEL   &kp END  &kp PG_DN &kp ENTER &kp SPACE              &kp UP &kp DOWN  &kp LBKT &kp RBKT &mo 2
+      >;
+    };
+    keypad {
+      display-name = "Kp";
+      bindings = <
+        &kp EQUAL &kp N1    &kp N2   &kp N3   &kp N4     &kp N5 &trans                                                           &mo 3 &kp N6 &kp KP_NUM &kp KP_EQUAL &kp KP_DIVIDE &kp KP_MULTIPLY &kp MINUS
+        &kp TAB   &kp Q     &kp W    &kp E    &kp R      &kp T  &none                                                            &none &kp Y  &kp KP_N7  &kp KP_N8    &kp KP_N9     &kp KP_MINUS    &kp BSLH
+        &kp ESC   &kp A     &kp S    &kp D    &kp F      &kp G  &none           &kp LCTRL &kp LALT &kp LGUI  &kp RCTRL           &none &kp H  &kp KP_N4  &kp KP_N5    &kp KP_N6     &kp KP_PLUS     &kp SQT
+        &kp LSHFT &kp Z     &kp X    &kp C    &kp V      &kp B                            &kp HOME &kp PG_UP                           &kp N  &kp KP_N1  &kp KP_N2    &kp KP_N3     &kp KP_ENTER    &kp RSHFT
+        &mo 2     &kp GRAVE &kp CAPS &kp LEFT &kp RIGHT                &kp BSPC &kp DEL   &kp END  &kp PG_DN &kp ENTER &kp KP_N0              &kp UP     &kp DOWN     &kp KP_DOT    &kp RBKT        &mo 2
+      >;
+    };
+    fn {
+      display-name = "Fn";
+      bindings = <
+        &kp F1 &kp F2 &kp F3 &kp F4 &kp F5 &kp F6 &tog 1                                           &mo 3 &kp F7 &kp F8 &kp F9 &kp F10 &kp F11 &kp F12
+        &trans &trans &trans &trans &trans &trans  &none                                           &none &trans &trans &trans &trans  &trans  &trans
+        &trans &trans &trans &trans &trans &trans  &none        &trans &trans &trans &trans        &none &trans &trans &trans &trans  &trans  &trans
+        &trans &trans &trans &trans &trans &trans                      &trans &trans                     &trans &trans &trans &trans  &trans  &trans
+        &trans &trans &trans &trans &trans               &trans &trans &trans &trans &trans &trans              &trans &trans &trans  &trans  &trans
+      >;
+    };
+    mod {
+      display-name = "Mod";
+      bindings = <
+        &none &bt BT_SEL 0 &bt BT_SEL 1 &bt BT_SEL 2 &bt BT_SEL 3 &bt BT_SEL 4 &none                                                                     &trans                 &none        &none        &none        &none &none &none
+        &none &none        &none        &none        &none        &none        &bootloader                                                               &bootloader            &none        &none        &none        &none &none &none
+        &studio_unlock &none        &none        &none        &none        &none        &none                   &none &none &bt BT_CLR &none                      &stp STP_BAT &none        &none        &none        &none &none &none
+        &none &none        &none        &none        &macro_ver   &none                                      &none &none                                                        &none        &none        &none        &none &none &none
+        &none &none        &none        &none        &none                                       &none &none &none &none      &bl BL_TOG &rgb_ug RGB_TOG                                     &bl BL_INC   &bl BL_DEC   &none &none &none
+      >;
+    };
+    extra1 { 
+      display-name = "Red";    
+      status = "reserved";
+    };
+
+    extra2 { 
+      display-name = "Purple";    
+      status = "reserved";
+    };
+
+    extra3 { 
+      display-name = "Cyan";    
+      status = "reserved";
+    };
+
+    extra4 { 
+      display-name = "Yellow";    
+      status = "reserved";
+    };
+  };
+};
+"#
+
+pub const BUNDLED_INFO_TEXT: str = r#"{
+  "layouts": {
+    "LAYOUT": {
+      "layout": [
+        { "label": "=", "row": 0, "col": 0, "x": 0, "y": 0.25, "w":1.25 },
+        { "label": "1", "row": 0, "col": 1, "x": 1.25, "y": 0.25 },
+        { "label": "2", "row": 0, "col": 2, "x": 2.25, "y": 0 },
+        { "label": "3", "row": 0, "col": 3, "x": 3.25, "y": 0 },
+        { "label": "4", "row": 0, "col": 4, "x": 4.25, "y": 0 },
+        { "label": "5", "row": 0, "col": 5, "x": 5.25, "y": 0 },
+        { "label": "mod1", "row": 0, "col": 6, "x": 6.25, "y": 0 },
+        { "label": "mod2", "row": 0, "col": 13, "x": 10.75, "y": 0 },
+        { "label": "6", "row": 0, "col": 14, "x": 11.75, "y": 0 },
+        { "label": "7", "row": 0, "col": 15, "x": 12.75, "y": 0 },
+        { "label": "8", "row": 0, "col": 16, "x": 13.75, "y": 0 },
+        { "label": "9", "row": 0, "col": 17, "x": 14.75, "y": 0 },
+        { "label": "0", "row": 0, "col": 18, "x": 15.75, "y": 0.25 },
+        { "label": "-", "row": 0, "col": 19, "x": 16.75, "y": 0.25, "w": 1.25 },
+
+        { "label": "Tab", "row": 1, "col": 0, "x": 0, "y": 1.25, "w": 1.25 },
+        { "label": "Q", "row": 1, "col": 1, "x": 1.25, "y": 1.25 },
+        { "label": "W", "row": 1, "col": 2, "x": 2.25, "y": 1 },
+        { "label": "E", "row": 1, "col": 3, "x": 3.25, "y": 1 },
+        { "label": "R", "row": 1, "col": 4, "x": 4.25, "y": 1 },
+        { "label": "T", "row": 1, "col": 5, "x": 5.25, "y": 1 },
+        { "label": "mod3", "row": 1, "col": 6, "x": 6.25, "y": 1 },
+        { "label": "mod4", "row": 1, "col": 13, "x": 10.75, "y": 1 },
+        { "label": "Y", "row": 1, "col": 14, "x": 11.75, "y": 1 },
+        { "label": "U", "row": 1, "col": 15, "x": 12.75, "y": 1 },
+        { "label": "I", "row": 1, "col": 16, "x": 13.75, "y": 1 },
+        { "label": "O", "row": 1, "col": 17, "x": 14.75, "y": 1 },
+        { "label": "P", "row": 1, "col": 18, "x": 15.75, "y": 1.25 },
+        { "label": "\\", "row": 1, "col": 19, "x": 16.75, "y": 1.25, "w": 1.25 },
+
+
+        { "label": "Caps", "row": 2, "col": 0, "x": 0, "y": 2.25, "w":1.25 },
+        { "label": "A", "row": 2, "col": 1, "x": 1.25, "y": 2.25 },
+        { "label": "S", "row": 2, "col": 2, "x": 2.25, "y": 2 },
+        { "label": "D", "row": 2, "col": 3, "x": 3.25, "y": 2 },
+        { "label": "F", "row": 2, "col": 4, "x": 4.25, "y": 2 },
+        { "label": "G", "row": 2, "col": 5, "x": 5.25, "y": 2 },
+        { "label": "mod5", "row": 2, "col": 6, "x": 6.25, "y": 2},
+        { "label": "LCtrl", "row": 2, "col": 7, "x": 6.75, "y": 4, "r":15, "rx":5.25 ,"ry":4},
+        { "label": "LAlt", "row": 2, "col": 8, "x": 7.75, "y": 4, "r":15, "rx":5.25 ,"ry":4},
+        { "label": "LGui", "row": 2, "col": 11, "x": 9.25, "y": 4, "r":-15, "rx":12.75 ,"ry":4},
+        { "label": "RCtrl", "row": 2, "col": 12, "x": 10.25, "y": 4, "r":-15, "rx":12.75 ,"ry":4},
+        { "label": "mod6", "row": 2, "col": 13, "x": 10.75, "y": 2},
+        { "label": "H", "row": 2, "col": 14, "x": 11.75, "y": 2 },
+        { "label": "J", "row": 2, "col": 15, "x": 12.75, "y": 2 },
+        { "label": "K", "row": 2, "col": 16, "x": 13.75, "y": 2 },
+        { "label": "L", "row": 2, "col": 17, "x": 14.75, "y": 2 },
+        { "label": ";", "row": 2, "col": 18, "x": 15.75, "y": 2.25 },
+        { "label": "'", "row": 2, "col": 19, "x": 16.75, "y": 2.25, "w":1.25 },
+
+        { "label": "LShift", "row": 3, "col": 0, "x": 0, "y": 3.25, "w":1.25 },
+        { "label": "Z", "row": 3, "col": 1, "x": 1.25, "y": 3.25 },
+        { "label": "X", "row": 3, "col": 2, "x": 2.25, "y": 3 },
+        { "label": "C", "row": 3, "col": 3, "x": 3.25, "y": 3 },
+        { "label": "V", "row": 3, "col": 4, "x": 4.25, "y": 3 },
+        { "label": "B", "row": 3, "col": 5, "x": 5.25, "y": 3 },
+        { "label": "Home", "row": 3, "col": 8, "x": 7.75, "y": 5, "r":15, "rx":5.25 ,"ry":4},
+        { "label": "PgUp", "row": 3, "col": 11, "x": 9.25, "y": 5, "r":-15, "rx":12.75 ,"ry":4},
+        { "label": "N", "row": 3, "col": 14, "x": 11.75, "y": 3 },
+        { "label": "M", "row": 3, "col": 15, "x": 12.75, "y": 3 },
+        { "label": ",", "row": 3, "col": 16, "x": 13.75, "y": 3 },
+        { "label": ".", "row": 3, "col": 17, "x": 14.75, "y": 3 },
+        { "label": "/", "row": 3, "col": 18, "x": 15.75, "y": 3.25 },
+        { "label": "RShift", "row": 3, "col": 19, "x": 16.75, "y": 3.25, "w":1.25 },
+
+        { "label": "mod7", "row": 4, "col": 0, "x": 0, "y": 4.25, "w":1.25},
+        { "label": "`", "row": 4, "col": 1, "x": 1.25, "y": 4.25 },
+        { "label": "Caps", "row": 4, "col": 2, "x": 2.25, "y": 4 },
+        { "label": "Left", "row": 4, "col": 3, "x": 3.25, "y": 4 },
+        { "label": "Right", "row": 4, "col": 4, "x": 4.25, "y": 4 },
+        { "label": "Bksp", "row": 4, "col": 6, "x": 5.75, "y": 5, "r":15, "rx":5.25 ,"ry":4, "h":2},
+        { "label": "Del", "row": 4, "col": 7, "x": 6.75, "y": 5, "r":15, "rx":5.25 ,"ry":4, "h":2},
+        { "label": "End", "row": 4, "col": 8, "x": 7.75, "y": 6, "r":15, "rx":5.25 ,"ry":4},
+        { "label": "PgDn", "row": 4, "col": 11, "x": 9.25, "y": 6, "r":-15, "rx":12.75 ,"ry":4},
+        { "label": "RET", "row": 4, "col": 12, "x": 10.25, "y": 5, "r":-15, "rx":12.75 ,"ry":4, "h":2},
+        { "label": "SPC", "row": 4, "col": 13, "x": 11.25, "y": 5, "r":-15, "rx":12.75 ,"ry":4, "h":2},
+        { "label": "Up", "row": 4, "col": 15, "x": 12.75, "y": 4 },
+        { "label": "Down", "row": 4, "col": 16, "x": 13.75, "y": 4 },
+        { "label": ",", "row": 4, "col": 17, "x": 14.75, "y": 4 },
+        { "label": ".", "row": 4, "col": 18, "x": 15.75, "y": 4.25 },
+        { "label": "mod8", "row": 4, "col": 19, "x": 16.75, "y": 4.25, "w":1.25 }
+      ]
+    }
+  }
+}
+"#
+
+pub fn bundled_stock() -> str { BUNDLED_STOCK_SOURCE_TEXT }
+
+pub fn bundled_info() -> str { BUNDLED_INFO_TEXT }

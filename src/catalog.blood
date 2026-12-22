@@ -1,0 +1,346 @@
+namespace keyloom
+
+pub struct KeyAction {
+    pub binding: str
+    pub title: str
+    pub detail: str
+    pub legend: str
+    pub group: str
+    pub featured: bool
+}
+
+pub fn KeyAction.clone_action(a: KeyAction) -> KeyAction {
+    KeyAction {
+        binding: a.binding.clone()
+        title: a.title.clone()
+        detail: a.detail.clone()
+        legend: a.legend.clone()
+        group: a.group.clone()
+        featured: a.featured
+    }
+}
+
+fn actions() -> Vec<KeyAction> {
+    let actions = Vec.new<KeyAction>()
+    push_catalog_rows(mut actions)
+    // Letters A through Z.
+    let letter: u8 = 'A'
+    while letter <= 'Z' {
+        let ch = std.text.from_scalar(letter.to_u32())
+        actions.push(KeyAction {
+            binding: "&kp ${ch}"
+            title: ch.clone()
+            detail: "The letter ${ch}."
+            legend: ch.clone()
+            group: "Letters"
+            featured: false
+        })
+        letter += 1u8
+    }
+    for digit in 0..10u64 {
+        let n = std.text.show(digit)
+        actions.push(KeyAction {
+            binding: "&kp N${n}"
+            title: n.clone()
+            detail: "The number ${n} on the number row."
+            legend: n.clone()
+            group: "Numbers"
+            featured: false
+        })
+        actions.push(KeyAction {
+            binding: "&kp KP_N${n}"
+            title: "Keypad ${n}"
+            detail: "The number ${n} on the keypad layer."
+            legend: n.clone()
+            group: "Keypad"
+            featured: false
+        })
+    }
+    for function in 1..=12u64 {
+        let n = std.text.show(function)
+        actions.push(KeyAction {
+            binding: "&kp F${n}"
+            title: "F${n}"
+            detail: "Function key F${n}."
+            legend: "F${n}"
+            group: "Function"
+            featured: false
+        })
+    }
+    actions
+}
+
+fn push_catalog_rows(mut actions: Vec<KeyAction>) {
+    actions.push(KeyAction { binding: "&kp BSPC", title: "Backspace", detail: "Deletes the character before the cursor. Also called Bksp.", legend: "Bksp", group: "Editing", featured: true })
+    actions.push(KeyAction { binding: "&kp DEL", title: "Delete", detail: "Deletes the character after the cursor.", legend: "Del", group: "Editing", featured: true })
+    actions.push(KeyAction { binding: "&kp ENTER", title: "Enter", detail: "Starts a new line or confirms a dialog.", legend: "Enter", group: "Editing", featured: true })
+    actions.push(KeyAction { binding: "&kp ESC", title: "Escape", detail: "Leaves a dialog or a mode.", legend: "Esc", group: "Editing", featured: true })
+    actions.push(KeyAction { binding: "&kp LSHFT", title: "Left shift", detail: "Shift, held on the left side. Also called Lshift.", legend: "Shift", group: "Modifiers", featured: true })
+    actions.push(KeyAction { binding: "&kp LCTRL", title: "Left control", detail: "Control, held on the left side. Also called Ctrl.", legend: "Ctrl", group: "Modifiers", featured: true })
+    actions.push(KeyAction { binding: "&mo 2", title: "Hold layer 2", detail: "While held, keys do what layer 2 says. On the stock Adv360 that layer is the function row.", legend: "Mo 2", group: "Layers", featured: true })
+    actions.push(KeyAction { binding: "&trans", title: "Same as the layer below", detail: "This key does whatever the next layer down says.", legend: "·", group: "Layers", featured: true })
+    actions.push(KeyAction { binding: "&kp TAB", title: "Tab", detail: "Moves to the next field or inserts a tab.", legend: "Tab", group: "Editing", featured: false })
+    actions.push(KeyAction { binding: "&kp SPACE", title: "Space", detail: "Inserts a space.", legend: "Space", group: "Editing", featured: false })
+    actions.push(KeyAction { binding: "&none", title: "Do nothing", detail: "This key sends nothing.", legend: "", group: "Layers", featured: false })
+    actions.push(KeyAction { binding: "&kp RSHFT", title: "Right shift", detail: "Shift, held on the right side.", legend: "Shift", group: "Modifiers", featured: false })
+    actions.push(KeyAction { binding: "&kp RCTRL", title: "Right control", detail: "Control, held on the right side.", legend: "Ctrl", group: "Modifiers", featured: false })
+    actions.push(KeyAction { binding: "&kp LALT", title: "Left alt", detail: "Alt, held on the left side. Also called Option on a Mac.", legend: "Alt", group: "Modifiers", featured: false })
+    actions.push(KeyAction { binding: "&kp RALT", title: "Right alt", detail: "Alt, held on the right side.", legend: "Alt", group: "Modifiers", featured: false })
+    actions.push(KeyAction { binding: "&kp LGUI", title: "Left gui", detail: "The logo key on the left. Windows, Command, or Super.", legend: "Gui", group: "Modifiers", featured: false })
+    actions.push(KeyAction { binding: "&kp RGUI", title: "Right gui", detail: "The logo key on the right.", legend: "Gui", group: "Modifiers", featured: false })
+    actions.push(KeyAction { binding: "&kp CAPS", title: "Caps lock", detail: "Toggles caps lock.", legend: "Caps", group: "Editing", featured: false })
+    actions.push(KeyAction { binding: "&caps_word", title: "Caps word", detail: "Capitalizes one word, then turns itself off.", legend: "Caps", group: "Editing", featured: false })
+    actions.push(KeyAction { binding: "&kp EQUAL", title: "Equals", detail: "The equals sign.", legend: "=", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp MINUS", title: "Minus", detail: "The hyphen or minus sign.", legend: "-", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp GRAVE", title: "Grave", detail: "The backtick.", legend: "`", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp LBKT", title: "Left bracket", detail: "The [ key.", legend: "[", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp RBKT", title: "Right bracket", detail: "The ] key.", legend: "]", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp BSLH", title: "Backslash", detail: "The \\ key.", legend: "\\", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp SEMI", title: "Semicolon", detail: "The ; key.", legend: ";", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp SQT", title: "Quote", detail: "The ' key.", legend: "'", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp COMMA", title: "Comma", detail: "The , key.", legend: ",", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp DOT", title: "Period", detail: "The . key.", legend: ".", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp FSLH", title: "Slash", detail: "The / key.", legend: "/", group: "Punctuation", featured: false })
+    actions.push(KeyAction { binding: "&kp LEFT", title: "Left arrow", detail: "Moves the cursor left.", legend: "Left", group: "Navigation", featured: false })
+    actions.push(KeyAction { binding: "&kp RIGHT", title: "Right arrow", detail: "Moves the cursor right.", legend: "Right", group: "Navigation", featured: false })
+    actions.push(KeyAction { binding: "&kp UP", title: "Up arrow", detail: "Moves the cursor up.", legend: "Up", group: "Navigation", featured: false })
+    actions.push(KeyAction { binding: "&kp DOWN", title: "Down arrow", detail: "Moves the cursor down.", legend: "Down", group: "Navigation", featured: false })
+    actions.push(KeyAction { binding: "&kp HOME", title: "Home", detail: "Moves to the start of the line.", legend: "Home", group: "Navigation", featured: false })
+    actions.push(KeyAction { binding: "&kp END", title: "End", detail: "Moves to the end of the line.", legend: "End", group: "Navigation", featured: false })
+    actions.push(KeyAction { binding: "&kp PG_UP", title: "Page up", detail: "Moves up one page.", legend: "PgUp", group: "Navigation", featured: false })
+    actions.push(KeyAction { binding: "&kp PG_DN", title: "Page down", detail: "Moves down one page.", legend: "PgDn", group: "Navigation", featured: false })
+    actions.push(KeyAction { binding: "&mo 1", title: "Hold layer 1", detail: "While held, keys do what layer 1 says.", legend: "Mo 1", group: "Layers", featured: false })
+    actions.push(KeyAction { binding: "&mo 3", title: "Hold layer 3", detail: "While held, keys do what layer 3 says. On the stock Adv360 that layer holds the programming keys.", legend: "Mo 3", group: "Layers", featured: false })
+    actions.push(KeyAction { binding: "&tog 1", title: "Toggle layer 1", detail: "Switches layer 1 on, and the next press switches it off.", legend: "Tog 1", group: "Layers", featured: false })
+    actions.push(KeyAction { binding: "&to 0", title: "Go to base layer", detail: "Switches to layer 0 and stays there.", legend: "To 0", group: "Layers", featured: false })
+    actions.push(KeyAction { binding: "&mkp LCLK", title: "Left click", detail: "A left mouse click.", legend: "Lmb", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&mkp RCLK", title: "Right click", detail: "A right mouse click.", legend: "Rmb", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&mkp MCLK", title: "Middle click", detail: "A middle mouse click.", legend: "Mmb", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&mkp MB4", title: "Mouse button 4", detail: "The fourth mouse button.", legend: "Mb4", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&mkp MB5", title: "Mouse button 5", detail: "The fifth mouse button.", legend: "Mb5", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&mmv MOVE_UP", title: "Mouse up", detail: "Moves the pointer up.", legend: "M↑", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&mmv MOVE_DOWN", title: "Mouse down", detail: "Moves the pointer down.", legend: "M↓", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&mmv MOVE_LEFT", title: "Mouse left", detail: "Moves the pointer left.", legend: "M←", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&mmv MOVE_RIGHT", title: "Mouse right", detail: "Moves the pointer right.", legend: "M→", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&msc MOVE_X(-64)", title: "Scroll left", detail: "Scrolls left. The mouse layer uses a distance of 64.", legend: "X-64", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&msc MOVE_X(64)", title: "Scroll right", detail: "Scrolls right. The mouse layer uses a distance of 64.", legend: "X64", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&msc MOVE_Y(64)", title: "Scroll up", detail: "Scrolls up. The mouse layer uses a distance of 64.", legend: "Y64", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&msc MOVE_Y(-64)", title: "Scroll down", detail: "Scrolls down. The mouse layer uses a distance of 64.", legend: "Y-64", group: "Mouse", featured: false })
+    actions.push(KeyAction { binding: "&bt BT_SEL 0", title: "Bluetooth profile 1", detail: "Selects the first paired computer.", legend: "BT 0", group: "Bluetooth", featured: false })
+    actions.push(KeyAction { binding: "&bt BT_SEL 1", title: "Bluetooth profile 2", detail: "Selects the second paired computer.", legend: "BT 1", group: "Bluetooth", featured: false })
+    actions.push(KeyAction { binding: "&bt BT_SEL 2", title: "Bluetooth profile 3", detail: "Selects the third paired computer.", legend: "BT 2", group: "Bluetooth", featured: false })
+    actions.push(KeyAction { binding: "&bt BT_SEL 3", title: "Bluetooth profile 4", detail: "Selects the fourth paired computer.", legend: "BT 3", group: "Bluetooth", featured: false })
+    actions.push(KeyAction { binding: "&bt BT_SEL 4", title: "Bluetooth profile 5", detail: "Selects the fifth paired computer.", legend: "BT 4", group: "Bluetooth", featured: false })
+    actions.push(KeyAction { binding: "&bt BT_CLR", title: "Clear Bluetooth", detail: "Forgets the paired computers.", legend: "BT clr", group: "Bluetooth", featured: false })
+    actions.push(KeyAction { binding: "&bl BL_TOG", title: "Toggle backlight", detail: "Turns the key backlight on or off.", legend: "Light", group: "Lighting", featured: false })
+    actions.push(KeyAction { binding: "&bl BL_INC", title: "Brighter backlight", detail: "Turns the backlight up.", legend: "Light", group: "Lighting", featured: false })
+    actions.push(KeyAction { binding: "&bl BL_DEC", title: "Dimmer backlight", detail: "Turns the backlight down.", legend: "Light", group: "Lighting", featured: false })
+    actions.push(KeyAction { binding: "&rgb_ug RGB_TOG", title: "Toggle indicator lights", detail: "Turns the indicator LEDs on or off.", legend: "RGB", group: "Lighting", featured: false })
+    actions.push(KeyAction { binding: "&studio_unlock", title: "Unlock programming", detail: "The key combination live tools ask for before they will change the keyboard.", legend: "Studio", group: "System", featured: false })
+    actions.push(KeyAction { binding: "&bootloader", title: "Bootloader", detail: "Reboots that half into the firmware updater. Use it only when you mean to flash.", legend: "Reset", group: "System", featured: false })
+    actions.push(KeyAction { binding: "&sys_reset", title: "System reset", detail: "Restarts the keyboard. This is not the firmware updater.", legend: "Reset", group: "System", featured: false })
+    actions.push(KeyAction { binding: "&stp STP_BAT", title: "Battery", detail: "The key that asks the keyboard for its battery level.", legend: "Bat", group: "System", featured: false })
+    actions.push(KeyAction { binding: "&macro_ver", title: "Version macro", detail: "The macro_ver call. The body stays in macros.dtsi.", legend: "Ver", group: "System", featured: false })
+    actions.push(KeyAction { binding: "&kp KP_NUM", title: "Keypad num", detail: "Num lock on the keypad layer.", legend: "Num", group: "Keypad", featured: false })
+    actions.push(KeyAction { binding: "&kp KP_EQUAL", title: "Keypad equals", detail: "Equals on the keypad layer.", legend: "K=", group: "Keypad", featured: false })
+    actions.push(KeyAction { binding: "&kp KP_DIVIDE", title: "Keypad divide", detail: "Divide on the keypad layer.", legend: "K/", group: "Keypad", featured: false })
+    actions.push(KeyAction { binding: "&kp KP_MULTIPLY", title: "Keypad multiply", detail: "Multiply on the keypad layer.", legend: "K*", group: "Keypad", featured: false })
+    actions.push(KeyAction { binding: "&kp KP_MINUS", title: "Keypad minus", detail: "Minus on the keypad layer.", legend: "K-", group: "Keypad", featured: false })
+    actions.push(KeyAction { binding: "&kp KP_PLUS", title: "Keypad plus", detail: "Plus on the keypad layer.", legend: "K+", group: "Keypad", featured: false })
+    actions.push(KeyAction { binding: "&kp KP_ENTER", title: "Keypad enter", detail: "Enter on the keypad layer.", legend: "KEnt", group: "Keypad", featured: false })
+    actions.push(KeyAction { binding: "&kp KP_DOT", title: "Keypad dot", detail: "The decimal point on the keypad layer.", legend: "K.", group: "Keypad", featured: false })
+}
+
+pub fn search_actions(query: str) -> Vec<KeyAction> {
+    let actions = actions()
+    let q = std.text.lower(query.trim())
+    if q.len() == 0 {
+        let out = Vec.new<KeyAction>()
+        for action in move actions {
+            if action.featured { out.push(action) }
+        }
+        return out
+    }
+    let words = split_whitespace(q)
+    if words.len() == 0 { return Vec.new<KeyAction>() }
+    let found = Vec.new<KeyAction>()
+    let ranks = Vec.new<u8>()
+    for action in actions {
+        let rank = match score_action(action, q, words) {
+            .Some(r) => r
+            .None => continue
+        }
+        // insert sorted by rank then title
+        let pos = found.len()
+        while pos > 0 {
+            let prev_rank = ranks[pos - 1]
+            let prev_title = found[pos - 1].title
+            let better = rank < prev_rank || (rank == prev_rank && str_less(action.title, prev_title))
+            if !better { break }
+            pos -= 1
+        }
+        // shift elements right from pos
+        let tail = found.len()
+        let dummy = KeyAction { binding: "", title: "", detail: "", legend: "", group: "", featured: false }
+        let placeholder = KeyAction.clone_action(dummy)
+        found.push(move placeholder)
+        ranks.push(0u8)
+        let j = tail
+        while j > pos {
+            found[j] = KeyAction.clone_action(found[j - 1])
+            ranks[j] = ranks[j - 1]
+            j -= 1
+        }
+        found[pos] = KeyAction.clone_action(action)
+        ranks[pos] = rank
+    }
+    let out = Vec.new<KeyAction>()
+    let limit = if found.len() > 8u64 { 8u64 } else { found.len() }
+    let i: u64 = 0
+    while i < limit {
+        out.push(KeyAction.clone_action(found[i]))
+        i += 1
+    }
+    out
+}
+
+fn score_action(action: KeyAction, query: str, words: Vec<str>) -> Option<u8> {
+    let blob = std.text.lower("${action.title} ${action.detail} ${action.legend} ${action.binding}")
+    for word in words {
+        if !blob.contains(word) { return .None }
+    }
+    let title = std.text.lower(action.title)
+    let legend = std.text.lower(action.legend)
+    if title == query { return .Some(0u8) }
+    if legend == query { return .Some(1u8) }
+    if title.starts_with(query) { return .Some(2u8) }
+    .Some(3u8)
+}
+
+fn str_less(a: str, b: str) -> bool {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    let i: u64 = 0
+    while i < n {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x != y { return x < y }
+        i += 1
+    }
+    a.len() < b.len()
+}
+
+pub fn action_for_binding(binding: str) -> Option<KeyAction> {
+    let cleaned = with_comments_removed(binding)
+    let parts = split_whitespace(cleaned)
+    let normalized = std.text.join(parts, " ")
+    let all = actions()
+    for action in move all {
+        if action.binding == normalized { return .Some(action) }
+    }
+    .None
+}
+
+pub fn describe_binding(binding: str) -> Option<KeyAction> {
+    let trimmed = binding.trim()
+    if action_for_binding(trimmed) is .Some(action) { return .Some(action) }
+    synthesized_action(trimmed)
+}
+
+fn human_key_name(code: str) -> str {
+    let binding = "&kp ${code}"
+    if action_for_binding(binding) is .Some(action) { return action.title }
+    keycode_label(code)
+}
+
+fn synthesized_action(binding: str) -> Option<KeyAction> {
+    let parts = split_whitespace(binding)
+    if parts.len() == 0 { return .None }
+    let head = parts[0]
+    let rest = Vec.new<str>()
+    let i: u64 = 1
+    while i < parts.len() {
+        rest.push(parts[i].clone())
+        i += 1
+    }
+    let title = ""
+    let detail = ""
+    let group = ""
+    if head == "&sk" {
+        if rest.len() != 1 { return .None }
+        let modifier = match modifier_for_keycode(rest[0]) { .Some(m) => m, .None => return .None }
+        return .Some(KeyAction {
+            binding: binding.clone()
+            title: "Sticky ${std.text.lower(modifier.label)}"
+            detail: "Press once for ${modifier.label} instead of holding it; it applies to the next key."
+            legend: key_label(binding)
+            group: "Modifiers"
+            featured: false
+        })
+    } else if head == "&mt" {
+        if rest.len() != 2 { return .None }
+        let modifier = match modifier_for_keycode(rest[0]) { .Some(m) => m, .None => return .None }
+        if !plain_token(rest[1]) { return .None }
+        let tap = human_key_name(rest[1])
+        return .Some(KeyAction {
+            binding: binding.clone()
+            title: "Hold ${std.text.lower(modifier.label)}, tap ${tap}"
+            detail: "Hold for ${modifier.label}; tap for ${tap}."
+            legend: key_label(binding)
+            group: "Modifiers"
+            featured: false
+        })
+    } else if head == "&lt" {
+        if rest.len() != 2 { return .None }
+        let layer = try { std.num.parse_u64(rest[0])? } catch { _ => return .None }
+        if !plain_token(rest[1]) { return .None }
+        let tap = human_key_name(rest[1])
+        return .Some(KeyAction {
+            binding: binding.clone()
+            title: "Hold layer ${layer}, tap ${tap}"
+            detail: "Hold for layer ${layer}; tap for ${tap}."
+            legend: key_label(binding)
+            group: "Layers"
+            featured: false
+        })
+    } else if head == "&kp" {
+        if rest.len() != 1 { return .None }
+        let unwrapped = match unwrap_modifiers(rest[0]) { .Some(u) => u, .None => return .None }
+        let base_name = human_key_name(unwrapped.base)
+        let held_titles = ""
+        let held_labels = ""
+        let first = true
+        for modifier in unwrapped.modifiers {
+            let lower = std.text.lower(modifier.label)
+            if !first { held_titles.push("+") }
+            held_titles.push(lower)
+            first = false
+            if held_labels.len() > 0 { held_labels.push(", ") }
+            held_labels.push(modifier.label)
+        }
+        let capitalized = capitalize_first(held_titles)
+        return .Some(KeyAction {
+            binding: binding.clone()
+            title: "${capitalized}+${base_name}"
+            detail: "Sends ${base_name} with ${held_labels} held."
+            legend: key_label(binding)
+            group: "Modifiers"
+            featured: false
+        })
+    }
+    let _ = title
+    let _ = detail
+    let _ = group
+    .None
+}
+
+fn capitalize_first(text: str) -> str {
+    if text.len() == 0 { return text.clone() }
+    let first = text.byte(0)
+    let upper = std.text.ascii_upper(first)
+    let out = ""
+    out.push(std.text.from_scalar(upper.to_u32()))
+    out.push(text[1..])
+    out
+}
+
+pub fn catalog_actions() -> Vec<KeyAction> { actions() }

@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       publish:
-        description: "Create a GitHub release (requires Althea's check; automatic tag calls always pass false)"
+        description: "Create a GitHub release"
         required: false
         default: false
         type: boolean
@@ -19,7 +19,7 @@ on:
         required: false
         type: string
       publish:
-        description: "Create a GitHub release (requires Althea's check)"
+        description: "Create a GitHub release"
         required: false
         default: false
         type: boolean
@@ -30,11 +30,6 @@ permissions:
 concurrency:
   group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
-
-env:
-  CARGO_TERM_COLOR: always
-  RUSTC_WRAPPER: sccache
-  SCCACHE_GHA_ENABLED: "true"
 
 jobs:
   resolve:
@@ -49,13 +44,11 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
       - name: Resolve version from tag
         id: version
+        shell: bash
         run: |
-          VERSION=$(bun script/version.ts --print)
+          VERSION="$(bash script/version.sh)"
           TAG_INPUT="${{ inputs.tag }}"
           if [ -n "$TAG_INPUT" ]; then
             if [ "v$VERSION" != "$TAG_INPUT" ]; then
@@ -80,48 +73,64 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
             asset: linux-x86_64
           - os: macos-latest
-            target: aarch64-apple-darwin
             asset: macos-aarch64
           - os: windows-latest
-            target: x86_64-pc-windows-msvc
             asset: windows-x86_64.exe
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.tag }}
           fetch-depth: 0
-      - uses: ./.github/actions/rust-setup
-        with:
-          gui: "true"
-      # No `rustup target add`: every matrix leg builds for its
-      # runner's host triple, which rust-toolchain already installed.
-      - name: Build
-        run: cargo build --release -p keyloom --target ${{ matrix.target }}
-      - name: Verify built binary reports the tag version
+      - name: Install Blood (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
         run: |
-          BIN="target/${{ matrix.target }}/release/keyloom"
-          if [ "${{ matrix.target }}" = "x86_64-pc-windows-msvc" ]; then
-            BIN="target/${{ matrix.target }}/release/keyloom.exe"
+          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+          sh install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Install Blood (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1 -OutFile install.ps1
+          pwsh -File install.ps1 -Version latest
+          echo "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Linux desktop libraries
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash script/linux-gui-deps.sh --link-only
+      - name: Build
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            export BLOOD_CC="${{ github.workspace }}/script/blood-cc.sh"
           fi
-          "$BIN" --version | grep -F "${{ needs.resolve.outputs.version }}"
+          blood pkg fetch
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            blood build keyloom.main -o keyloom.exe
+          else
+            blood build keyloom.main -o keyloom
+          fi
+      - name: Verify built binary reports the tag version
+        shell: bash
+        run: |
+          BIN="keyloom"
+          if [ "${{ runner.os }}" = "Windows" ]; then BIN="keyloom.exe"; fi
+          "./$BIN" --version | grep -F "${{ needs.resolve.outputs.version }}"
       - name: Run the built binary
         shell: bash
-        run: target/${{ matrix.target }}/release/${{ matrix.asset == 'windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }} validate fixtures/adv360/stock.keymap
+        run: |
+          BIN="keyloom"
+          if [ "${{ runner.os }}" = "Windows" ]; then BIN="keyloom.exe"; fi
+          "./$BIN" validate fixtures/adv360/stock.keymap
       - uses: actions/upload-artifact@v7
         with:
           name: keyloom-${{ needs.resolve.outputs.version }}-${{ matrix.asset }}
-          path: target/${{ matrix.target }}/release/${{ matrix.asset == 'windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }}
+          path: ${{ matrix.asset == 'windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }}
           if-no-files-found: error
 
-  # No GitHub release is created without Althea's check. The automatic
-  # tag path (ci.yml `release` job) always passes publish=false, and this
-  # job additionally requires workflow_dispatch, so per-commit tags build
-  # and upload private artifacts only. Publishing needs a manual
-  # `workflow_dispatch` with publish=true on the `production` environment,
-  # which Will/Althea approve.
   publish:
     name: publish GitHub release
     needs: [resolve, build]

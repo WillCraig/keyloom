@@ -1,0 +1,55 @@
+namespace keyloom
+
+const MAX_SNAPSHOTS: u64 = 100u64
+
+@derive(Copy, Eq)
+pub enum HistoryStep {
+    Restored
+    End
+}
+
+pub struct EditHistory {
+    pub past: Vec<str>
+    pub future: Vec<str>
+}
+
+pub fn EditHistory.new() -> EditHistory {
+    EditHistory { past: [], future: [] }
+}
+
+pub fn EditHistory.undo_available(h: EditHistory) -> u64 { h.past.len() }
+pub fn EditHistory.redo_available(h: EditHistory) -> u64 { h.future.len() }
+
+pub fn EditHistory.record(mut h: EditHistory, before: str, after: str) {
+    if before == after { return }
+    h.past.push(before.clone())
+    if h.past.len() > MAX_SNAPSHOTS {
+        let overflow = h.past.len() - MAX_SNAPSHOTS
+        h.past = h.past.slice(overflow, h.past.len())
+    }
+    h.future.clear()
+}
+
+pub fn EditHistory.undo(
+    mut h: EditHistory,
+    mut file: KeymapFile,
+) -> HistoryStep fails { ParseError } {
+    if h.past.len() == 0 { return HistoryStep.End }
+    let snapshot = h.past.pop() catch { std.NotFound { .. } => return HistoryStep.End }
+    let current = file.source.clone()
+    file.restore(snapshot)?
+    h.future.push(current)
+    HistoryStep.Restored
+}
+
+pub fn EditHistory.redo(
+    mut h: EditHistory,
+    mut file: KeymapFile,
+) -> HistoryStep fails { ParseError } {
+    if h.future.len() == 0 { return HistoryStep.End }
+    let snapshot = h.future.pop() catch { std.NotFound { .. } => return HistoryStep.End }
+    let current = file.source.clone()
+    file.restore(snapshot)?
+    h.past.push(current)
+    HistoryStep.Restored
+}

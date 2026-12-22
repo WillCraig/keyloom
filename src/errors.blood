@@ -1,0 +1,50 @@
+namespace keyloom
+
+@derive(Eq)
+pub enum ParseError {
+    Utf8
+    Grammar
+    Syntax { detail: str }
+    NoKeymap
+    BindingShape { layer: str }
+}
+
+@derive(Eq)
+pub enum EditError {
+    OutOfRange
+    Rejected { message: str }
+    Unstable
+    Unavailable
+}
+
+@derive(Eq)
+pub enum LayoutError {
+    Json { detail: str }
+    MissingLayout
+}
+
+pub fn ParseError.message(e: ParseError) -> str {
+    match e {
+        .Utf8 => "keymap is not UTF-8"
+        .Grammar => "devicetree parser could not be loaded"
+        .Syntax { detail } => "devicetree has a syntax error near ${detail}"
+        .NoKeymap => "file has no keymap node"
+        .BindingShape { layer } => "layer ${layer} bindings are not a list of behaviors"
+    }
+}
+
+pub fn EditError.message(e: EditError) -> str {
+    match e {
+        .OutOfRange => "that layer or key is not in the keymap"
+        .Rejected { message } => message.clone()
+        .Unstable => "the edit did not parse back as the same binding"
+        .Unavailable => "that layer edit is not available"
+    }
+}
+
+pub fn LayoutError.message(e: LayoutError) -> str {
+    match e {
+        .Json { detail } => "layout JSON is invalid: ${detail}"
+        .MissingLayout => "layout JSON has no LAYOUT entry"
+    }
+}

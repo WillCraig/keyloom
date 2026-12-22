@@ -1,6 +1,0 @@
-target
-artifacts
-corpus/*
-!corpus/parse/
-corpus/parse/*
-!corpus/parse/seed

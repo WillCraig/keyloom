@@ -1,0 +1,327 @@
+namespace keyloom
+
+struct GeneratedScenario {
+    id: str
+    description: str
+    upload_uf2: bool
+    keymap: KeymapFile
+}
+
+fn behavior_token(binding: str) -> str {
+    let parts = split_whitespace(binding)
+    if parts.len() == 0 { return "".clone() }
+    parts[0].clone()
+}
+
+fn implied_behavior(behavior: str) -> Option<(str, str)> {
+    match behavior {
+        "&to" => .Some(("/behaviors/to_layer", "CONFIG_DT_HAS_ZMK_BEHAVIOR_TO_LAYER_ENABLED=y"))
+        "&mt" => .Some(("/behaviors/mod_tap", "CONFIG_DT_HAS_ZMK_BEHAVIOR_HOLD_TAP_ENABLED=y"))
+        "&lt" => .Some(("/behaviors/layer_tap", "CONFIG_DT_HAS_ZMK_BEHAVIOR_HOLD_TAP_ENABLED=y"))
+        "&sk" => .Some(("/behaviors/sticky_key", "CONFIG_DT_HAS_ZMK_BEHAVIOR_STICKY_KEY_ENABLED=y"))
+        "&sl" => .Some(("/behaviors/sticky_layer", "CONFIG_DT_HAS_ZMK_BEHAVIOR_STICKY_KEY_ENABLED=y"))
+        "&kt" => .Some(("/behaviors/key_toggle", "CONFIG_DT_HAS_ZMK_BEHAVIOR_KEY_TOGGLE_ENABLED=y"))
+        "&caps_word" => .Some(("/behaviors/caps_word", "CONFIG_DT_HAS_ZMK_BEHAVIOR_CAPS_WORD_ENABLED=y"))
+        "&key_repeat" => .Some(("/behaviors/key_repeat", "CONFIG_DT_HAS_ZMK_BEHAVIOR_KEY_REPEAT_ENABLED=y"))
+        "&gresc" => .Some(("/behaviors/grave_escape", "CONFIG_DT_HAS_ZMK_BEHAVIOR_GRAVE_ESCAPE_ENABLED=y"))
+        _ => .None
+    }
+}
+
+fn sorted_push(mut items: Vec<str>, value: str) {
+    let i: u64 = 0
+    while i < items.len() {
+        if items[i] == value { return }
+        i += 1
+    }
+    items.push(value.clone())
+    // insertion sort
+    let pos = items.len() - 1u64
+    let key = value.clone()
+    let j = pos
+    while j > 0 && items[j - 1] > key {
+        items[j] = items[j - 1].clone()
+        j -= 1
+    }
+    items[j] = key
+}
+
+fn referenced_behaviors(keymap: KeymapFile) -> Vec<str> {
+    let tokens = Vec.new<str>()
+    let layer_index: u64 = 0
+    while layer_index < keymap.layers.len() {
+        let index: u64 = 0
+        while index < keymap.layers[layer_index].spans.len() {
+            if keymap.binding(layer_index, index) is .Some(binding) {
+                let token = behavior_token(binding)
+                if token.len() > 0 { sorted_push(mut tokens, token) }
+            }
+            index += 1
+        }
+        layer_index += 1
+    }
+    tokens
+}
+
+fn contains_str(items: Vec<str>, value: str) -> bool {
+    for item in items {
+        if item == value { return true }
+    }
+    false
+}
+
+fn derive_implied_additions(baseline: KeymapFile, candidate: KeymapFile) -> (Vec<str>, Vec<str>) {
+    let base_tokens = referenced_behaviors(baseline)
+    let cand_tokens = referenced_behaviors(candidate)
+    let nodes = Vec.new<str>()
+    let kconfigs = Vec.new<str>()
+    for token in cand_tokens {
+        if !contains_str(base_tokens, token) {
+            if implied_behavior(token) is .Some(pair) {
+                sorted_push(mut nodes, pair.0)
+                sorted_push(mut kconfigs, pair.1)
+            }
+        }
+    }
+    (nodes, kconfigs)
+}
+
+fn make_binding_set(stock: KeymapFile) -> KeymapFile fails { EditError } {
+    let keymap = KeymapFile.clone_file(stock)
+    keymap.replace_binding(0, 15, "&kp J")?
+    let _ = keymap.apply_modifier(0, 16, ModifierSet.only(0), .Tap)?
+    keymap
+}
+
+fn make_layer_ops(stock: KeymapFile) -> KeymapFile fails { EditError } {
+    let keymap = KeymapFile.clone_file(stock)
+    let _ = keymap.fill_layer(4, 0)?
+    keymap.rename_layer(4, "Nav")?
+    let _ = keymap.clear_layer(4, .Trans)?
+    keymap.replace_binding(4, 15, "&kp K")?
+    keymap.replace_binding(4, 16, "&to 0")?
+    keymap.replace_binding(0, 6, "&mo 4")?
+    keymap
+}
+
+fn make_hold_tap(stock: KeymapFile) -> KeymapFile fails { EditError } {
+    let keymap = KeymapFile.clone_file(stock)
+    let _ = keymap.apply_modifier(0, 29, ModifierSet.only(0), .HoldTap)?
+    keymap.replace_binding(0, 30, "&hm LCTRL S")?
+    keymap
+}
+
+fn make_macros(stock: KeymapFile) -> KeymapFile fails { EditError } {
+    let keymap = KeymapFile.clone_file(stock)
+    keymap.replace_binding(0, 20, "&macro_quotes")?
+    keymap.replace_binding(0, 34, "&Win_Copy")?
+    keymap.replace_binding(0, 39, "&Double_Click")?
+    keymap
+}
+
+fn make_mouse_edit(stock: KeymapFile) -> KeymapFile fails { EditError } {
+    let keymap = KeymapFile.clone_file(stock)
+    let edits = Vec.new<BindingEdit>()
+    let pairs = [
+        (24u64, "&mmv MOVE_UP"),
+        (41u64, "&mmv MOVE_LEFT"),
+        (42u64, "&mmv MOVE_DOWN"),
+        (43u64, "&mmv MOVE_RIGHT"),
+        (69u64, "&mkp RCLK"),
+        (70u64, "&mkp LCLK"),
+        (71u64, "&msc MOVE_Y(64)"),
+        (72u64, "&msc MOVE_Y(-64)"),
+    ]
+    for pair in pairs {
+        edits.push(BindingEdit { index: pair.0, text: pair.1.clone() })
+    }
+    keymap.replace_bindings(2, edits)?
+    keymap
+}
+
+fn build_scenarios() -> (u64, Vec<GeneratedScenario>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ParseError, LayoutError, EditError } {
+    let stock_text = std.sys.Fs.read_text("fixtures/adv360/stock.keymap")?
+    let mouse_text = std.sys.Fs.read_text("fixtures/adv360/mouse.keymap")?
+    let info_text = std.sys.Fs.read_text("fixtures/adv360/info.json")?
+    let expected_keys = PhysicalLayout.parse(info_text)?.len()
+    let stock = KeymapFile.parse(stock_text)?
+    let mouse = KeymapFile.parse(mouse_text)?
+    let scenarios = Vec.new<GeneratedScenario>()
+    scenarios.push(GeneratedScenario {
+        id: "stock"
+        description: "Unedited stock Adv360 fixture (baseline)"
+        upload_uf2: true
+        keymap: KeymapFile.clone_file(stock)
+    })
+    scenarios.push(GeneratedScenario {
+        id: "mouse"
+        description: "Adv360 mouse fixture (fixtures/adv360/mouse.keymap)"
+        upload_uf2: true
+        keymap: mouse
+    })
+    scenarios.push(GeneratedScenario {
+        id: "edit-binding-set"
+        description: "Keyloom replace_binding and tap-modifier splice on Base"
+        upload_uf2: false
+        keymap: make_binding_set(stock)?
+    })
+    scenarios.push(GeneratedScenario {
+        id: "edit-layer-ops"
+        description: "Keyloom fill_layer, rename_layer, clear_layer, and layer navigation"
+        upload_uf2: false
+        keymap: make_layer_ops(stock)?
+    })
+    scenarios.push(GeneratedScenario {
+        id: "edit-hold-tap"
+        description: "Keyloom HoldTap modifier (&mt) and Adv360 home-row mod (&hm)"
+        upload_uf2: false
+        keymap: make_hold_tap(stock)?
+    })
+    scenarios.push(GeneratedScenario {
+        id: "edit-macros"
+        description: "Keyloom macro bindings (&macro_quotes, &Win_Copy, &Double_Click)"
+        upload_uf2: false
+        keymap: make_macros(stock)?
+    })
+    scenarios.push(GeneratedScenario {
+        id: "edit-mouse"
+        description: "Keyloom mouse movement, click, and scroll bindings on Fn"
+        upload_uf2: false
+        keymap: make_mouse_edit(stock)?
+    })
+    for scenario in scenarios {
+        assert scenario.keymap.matches_layout_len(expected_keys)
+        let maybe_reparsed: Option<KeymapFile> = try {
+            Option.Some(KeymapFile.parse(scenario.keymap.source)?)
+        } catch {
+            _ => Option.None
+        }
+        let reparsed = match maybe_reparsed {
+            .Some(file) => file
+            .None => fail ParseError.Syntax { detail: "scenario reparse failed" }
+        }
+        assert reparsed.source == scenario.keymap.source
+    }
+    (expected_keys, scenarios)
+}
+
+fn binding_changes_json(baseline: KeymapFile, candidate: KeymapFile, layer: u64) -> Vec<Json> {
+    let out = Vec.new<Json>()
+    let base_layer = baseline.layers[layer]
+    let cand_layer = candidate.layers[layer]
+    if base_layer.spans.len() == 0u64 && cand_layer.spans.len() > 0u64 {
+        return out
+    }
+    assert base_layer.spans.len() == cand_layer.spans.len()
+    let index: u64 = 0
+    while index < base_layer.spans.len() {
+        let before = baseline.binding(layer, index) ?? ""
+        let after = candidate.binding(layer, index) ?? ""
+        if before != after {
+            let f = Vec.new<(str, Json)>()
+            fields_push(mut f, "index", jint(index))
+            fields_push(mut f, "before", jstr(before))
+            fields_push(mut f, "after", jstr(after.clone()))
+            fields_push(mut f, "expected_behavior", jstr(behavior_token(after)))
+            out.push(jobj(f))
+        }
+        index += 1
+    }
+    out
+}
+
+fn filled_bindings_json(candidate: KeymapFile, layer: u64) -> Vec<Json> {
+    let out = Vec.new<Json>()
+    let index: u64 = 0
+    while index < candidate.layers[layer].spans.len() {
+        let after = candidate.binding(layer, index) ?? ""
+        let f = Vec.new<(str, Json)>()
+        fields_push(mut f, "index", jint(index))
+        fields_push(mut f, "after", jstr(after.clone()))
+        fields_push(mut f, "expected_behavior", jstr(behavior_token(after)))
+        out.push(jobj(f))
+        index += 1
+    }
+    out
+}
+
+fn layer_changes_json(baseline: KeymapFile, candidate: KeymapFile) -> Vec<Json> {
+    let out = Vec.new<Json>()
+    assert baseline.layers.len() == candidate.layers.len()
+    let layer: u64 = 0
+    while layer < baseline.layers.len() {
+        let base_layer = baseline.layers[layer]
+        let cand_layer = candidate.layers[layer]
+        assert base_layer.name == cand_layer.name
+        let display_changed = !option_str_same(base_layer.display_name, cand_layer.display_name)
+        let status_changed = base_layer.reserved != cand_layer.reserved
+        let bindings = binding_changes_json(baseline, candidate, layer)
+        let filled = if base_layer.spans.len() == 0u64 && cand_layer.spans.len() > 0u64 {
+            filled_bindings_json(candidate, layer)
+        } else {
+            Vec.new<Json>()
+        }
+        if display_changed || status_changed || bindings.len() > 0u64 || filled.len() > 0u64 {
+            let f = Vec.new<(str, Json)>()
+            fields_push(mut f, "layer_index", jint(layer))
+            fields_push(mut f, "layer_name", jstr(cand_layer.name.clone()))
+            fields_push(mut f, "display_name_changed", jbool(display_changed))
+            fields_push(mut f, "expected_display_name", match cand_layer.display_name {
+                .Some(name) => jstr(name)
+                .None => jnull()
+            })
+            fields_push(mut f, "status_changed", jbool(status_changed))
+            fields_push(mut f, "expected_reserved", jbool(cand_layer.reserved))
+            fields_push(mut f, "binding_changes", jarr(bindings))
+            fields_push(mut f, "filled_layer_bindings", jarr(filled))
+            out.push(jobj(f))
+        }
+        layer += 1
+    }
+    out
+}
+
+fn option_str_same(a: Option<str>, b: Option<str>) -> bool {
+    match (a, b) {
+        (.Some(x), .Some(y)) => x == y
+        (.None, .None) => true
+        _ => false
+    }
+}
+
+fn strings_json(items: Vec<str>) -> Json {
+    let out = Vec.new<Json>()
+    for item in items { out.push(jstr(item)) }
+    jarr(out)
+}
+
+pub fn generate_firmware(out_dir: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, ParseError, LayoutError, EditError } {
+    let (expected_keys, scenarios) = build_scenarios()?
+    std.sys.Fs.make_dir_all(out_dir)?
+    let baseline = scenarios[0].keymap
+    let entries = Vec.new<Json>()
+    for scenario in scenarios {
+        let filename = "${scenario.id}.keymap"
+        let dest = std.path.join(out_dir, filename)
+        std.sys.write_text(dest, scenario.keymap.source)?
+        let (nodes, kconfigs) = derive_implied_additions(baseline, scenario.keymap)
+        let changes = layer_changes_json(baseline, scenario.keymap)
+        let f = Vec.new<(str, Json)>()
+        fields_push(mut f, "id", jstr(scenario.id.clone()))
+        fields_push(mut f, "description", jstr(scenario.description))
+        fields_push(mut f, "keymap_file", jstr(filename))
+        fields_push(mut f, "upload_uf2", jbool(scenario.upload_uf2))
+        fields_push(mut f, "allowed_added_behavior_nodes", strings_json(nodes))
+        fields_push(mut f, "allowed_added_kconfig", strings_json(kconfigs))
+        fields_push(mut f, "layer_changes", jarr(changes))
+        entries.push(jobj(f))
+    }
+    let root = Vec.new<(str, Json)>()
+    fields_push(mut root, "baseline", jstr("stock"))
+    fields_push(mut root, "expected_keys_per_layer", jint(expected_keys))
+    fields_push(mut root, "scenarios", jarr(entries))
+    let manifest_json = jobj(root).encode()
+    std.sys.write_text(std.path.join(out_dir, "manifest.json"), "${manifest_json}\n")?
+    scenarios.len()
+}
+

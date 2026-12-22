@@ -1,0 +1,436 @@
+namespace keyloom
+
+const PIC_UNIT: f32 = 28.0
+const PIC_GAP: f32 = 3.0
+const PIC_PAD: f32 = 16.0
+const PIC_TITLE: f32 = 22.0
+const PIC_CELL: f32 = 34.0
+const PIC_COLUMNS: u64 = 10
+const PIC_MAX_EDGE: i32 = 8192
+
+const PIC_CANVAS_R: u8 = 0x14
+const PIC_CANVAS_G: u8 = 0x14
+const PIC_CANVAS_B: u8 = 0x1a
+const PIC_KEY_R: u8 = 0x2a
+const PIC_KEY_G: u8 = 0x28
+const PIC_KEY_B: u8 = 0x33
+
+pub struct RenderError {
+    pub message: str
+}
+
+struct KeyBox {
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+    rotation_deg: f32
+    label: str
+}
+
+struct Canvas {
+    width: u32
+    height: u32
+    titles: Vec<(i32, i32, str)>
+    keys: Vec<KeyBox>
+}
+
+pub struct Picture {
+    pub svg: str
+    pub png: Vec<u8>
+    pub width: u32
+    pub height: u32
+}
+
+pub fn draw(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Picture fails { RenderError } {
+    let canvas = layout_canvas(keymap, layout)?
+    let svg = to_svg(canvas)
+    let png = to_png(canvas)?
+    Picture { svg, png, width: canvas.width, height: canvas.height }
+}
+
+fn f32_from_usize(value: u64) -> f32 {
+    if value > 65535u64 { 8192.0 } else { value.to_f32() }
+}
+
+fn snap_i32(value: f32) -> i32 {
+    if !std.f32.is_finite(value) { return 0 }
+    let clamped = std.f32.clamp(value, -8192.0, 8192.0)
+    std.f32.round(clamped).to_i32()
+}
+
+fn u32_edge(value: i32) -> u32 fails { RenderError } {
+    if value < 1 || value > PIC_MAX_EDGE {
+        fail RenderError { message: "the layout is too large to render" }
+    }
+    value.to_u32()
+}
+
+fn layout_canvas(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Canvas fails { RenderError } {
+    let titles = Vec.new<(i32, i32, str)>()
+    let keys = Vec.new<KeyBox>()
+    let width: i32 = 1
+    let y = snap_i32(PIC_PAD)
+    let layer_index: u64 = 0
+    while layer_index < keymap.layers.len() {
+        let layer = keymap.layers[layer_index]
+        let name = match layer.display_name {
+            .Some(n) => n.clone()
+            .None => layer.name.clone()
+        }
+        titles.push((snap_i32(PIC_PAD), y + snap_i32(14.0), name))
+        y += snap_i32(PIC_TITLE)
+        let used_placed = false
+        let layer_w: i32 = 0
+        let layer_h: i32 = 0
+        match layout {
+            .Some(l) => {
+                if keymap.matches_layout_len(l.len()) {
+                    let (lw, lh, boxes) = placed_keys(keymap, l, layer_index, y)
+                    layer_w = lw
+                    layer_h = lh
+                    for box in move boxes { keys.push(box) }
+                    used_placed = true
+                }
+            }
+            .None => {}
+        }
+        if !used_placed {
+            let (lw, lh, boxes) = grid_keys(keymap, layer_index, y)
+            layer_w = lw
+            layer_h = lh
+            for box in move boxes { keys.push(box) }
+        }
+        if layer_w > width { width = layer_w }
+        y += layer_h + snap_i32(PIC_PAD)
+        layer_index += 1
+    }
+    if y < 1 { y = 1 }
+    let width_u = u32_edge(width)?
+    let height_u = u32_edge(y)?
+    Canvas { width: width_u, height: height_u, titles, keys }
+}
+
+fn placed_keys(
+    keymap: KeymapFile,
+    layout: PhysicalLayout,
+    layer: u64,
+    top: i32,
+) -> (i32, i32, Vec<KeyBox>) {
+    let (extent_w, extent_h) = layout.extent()
+    let boxes = Vec.new<KeyBox>()
+    let index: u64 = 0
+    let lw: i32 = snap_i32(extent_w * PIC_UNIT + PIC_PAD * 2.0)
+    let lh: i32 = snap_i32(extent_h * PIC_UNIT)
+    while index < layout.len() {
+        if layout.key_center(index) is .Some((center_x, center_y)) {
+            let key = layout.keys[index]
+            let label = match keymap.binding(layer, index) {
+                .Some(binding) => key_label(binding)
+                .None => ""
+            }
+            let width = std.f32.max(key.w * PIC_UNIT - PIC_GAP, 1.0)
+            let height = std.f32.max(key.h * PIC_UNIT - PIC_GAP, 1.0)
+            boxes.push(KeyBox {
+                x: snap_i32(PIC_PAD + center_x * PIC_UNIT - width / 2.0)
+                y: top + snap_i32(center_y * PIC_UNIT - height / 2.0)
+                w: snap_i32(width)
+                h: snap_i32(height)
+                rotation_deg: key.rotation_deg
+                label
+            })
+        }
+        index += 1
+    }
+    (lw, lh, boxes)
+}
+
+fn grid_keys(keymap: KeymapFile, layer: u64, top: i32) -> (i32, i32, Vec<KeyBox>) {
+    let count: u64 = if layer < keymap.layers.len() { keymap.layers[layer].spans.len() } else { 0u64 }
+    let boxes = Vec.new<KeyBox>()
+    let index: u64 = 0
+    while index < count {
+        let column = index % PIC_COLUMNS
+        let row = index / PIC_COLUMNS
+        let label = match keymap.binding(layer, index) {
+            .Some(binding) => key_label(binding)
+            .None => ""
+        }
+        boxes.push(KeyBox {
+            x: snap_i32(PIC_PAD + f32_from_usize(column) * PIC_CELL)
+            y: top + snap_i32(f32_from_usize(row) * PIC_CELL)
+            w: snap_i32(PIC_CELL - PIC_GAP)
+            h: snap_i32(PIC_CELL - PIC_GAP)
+            rotation_deg: 0.0
+            label
+        })
+        index += 1
+    }
+    let rows0 = (count + PIC_COLUMNS - 1) / PIC_COLUMNS
+    let rows = if rows0 < 1u64 { 1u64 } else { rows0 }
+    let width = snap_i32(PIC_PAD * 2.0 + f32_from_usize(PIC_COLUMNS) * PIC_CELL)
+    let height = snap_i32(f32_from_usize(rows) * PIC_CELL)
+    (width, height, boxes)
+}
+
+fn to_svg(canvas: Canvas) -> str {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${canvas.width}\" height=\"${canvas.height}\" viewBox=\"0 0 ${canvas.width} ${canvas.height}\">\n"
+    svg.push("<rect width=\"100%\" height=\"100%\" fill=\"#14141a\"/>\n")
+    for (x, y, title) in canvas.titles {
+        svg.push("<text x=\"${x}\" y=\"${y}\" fill=\"#f4f0e6\" font-family=\"sans-serif\" font-size=\"13\">${xml_escape(title)}</text>\n")
+    }
+    for key in canvas.keys {
+        let center_x = key.x + key.w / 2
+        let center_y = key.y + key.h / 2
+        if key.rotation_deg == 0.0 {
+            svg.push("<rect x=\"${key.x}\" y=\"${key.y}\" width=\"${key.w}\" height=\"${key.h}\" rx=\"4\" fill=\"#2a2833\"/>\n")
+        } else {
+            svg.push("<g transform=\"rotate(${fmt_f32(key.rotation_deg)} ${center_x} ${center_y})\">\n")
+            svg.push("<rect x=\"${key.x}\" y=\"${key.y}\" width=\"${key.w}\" height=\"${key.h}\" rx=\"4\" fill=\"#2a2833\"/>\n")
+            svg.push("</g>\n")
+        }
+        if key.label.len() > 0 {
+            let tx = center_x
+            let ty = center_y + 4
+            svg.push("<text x=\"${tx}\" y=\"${ty}\" fill=\"#f4f0e6\" font-family=\"sans-serif\" font-size=\"11\" text-anchor=\"middle\">${xml_escape(key.label)}</text>\n")
+        }
+    }
+    svg.push("</svg>\n")
+    svg
+}
+
+fn fmt_f32(value: f32) -> str {
+    let text = std.text.show(value)
+    if text.ends_with(".0") {
+        text[..text.len() - 2].clone()
+    } else {
+        text
+    }
+}
+
+fn xml_escape(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 8)
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '&' { out.push_str("&amp;") }
+        else if b == '<' { out.push_str("&lt;") }
+        else if b == '>' { out.push_str("&gt;") }
+        else if b == '"' { out.push_str("&quot;") }
+        else { out.push_byte(b) }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+fn to_png(canvas: Canvas) -> Vec<u8> fails { RenderError } {
+    let width = canvas.width
+    let height = canvas.height
+    let total = width.to_u64() * height.to_u64() * 3u64
+    let pixels = Vec.filled<u8>(total, 0u8)
+    let i: u64 = 0
+    while i < total {
+        pixels[i] = PIC_CANVAS_R
+        pixels[i + 1] = PIC_CANVAS_G
+        pixels[i + 2] = PIC_CANVAS_B
+        i += 3
+    }
+    for key in canvas.keys {
+        paint_key(mut pixels, width, height, key)
+    }
+    encode_png(width, height, pixels)?
+}
+
+fn paint_key(
+    mut pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    key: KeyBox,
+) {
+    if key.rotation_deg == 0.0 {
+        paint(mut pixels, width, height, key.x, key.y, key.w, key.h)
+        return
+    }
+    paint_turned(mut pixels, width, height, key)
+}
+
+fn paint_turned(
+    mut pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    key: KeyBox,
+) {
+    if key.w <= 0 || key.h <= 0 { return }
+    let cx = key.x.to_f32() + key.w.to_f32() / 2.0
+    let cy = key.y.to_f32() + key.h.to_f32() / 2.0
+    let half_w = key.w.to_f32() / 2.0
+    let half_h = key.h.to_f32() / 2.0
+    let radians = key.rotation_deg * (std.f32.PI / 180.0)
+    let (sin_v, cos_v) = std.f32.sin_cos(radians)
+    let abs_cos = std.f32.abs(cos_v)
+    let abs_sin = std.f32.abs(sin_v)
+    let reach_x = std.f32.fma(abs_cos, half_w, abs_sin * half_h)
+    let reach_y = std.f32.fma(abs_sin, half_w, abs_cos * half_h)
+    let wi = width.to_i32()
+    let hi = height.to_i32()
+    let x0 = max_i32(std.f32.floor(cx - reach_x).to_i32(), 0)
+    let y0 = max_i32(std.f32.floor(cy - reach_y).to_i32(), 0)
+    let x1 = min_i32(std.f32.ceil(cx + reach_x).to_i32(), wi)
+    let y1 = min_i32(std.f32.ceil(cy + reach_y).to_i32(), hi)
+    let stride = width.to_u64()
+    let row = y0
+    while row < y1 {
+        let dy = row.to_f32() + 0.5 - cy
+        let column = x0
+        while column < x1 {
+            let dx = column.to_f32() + 0.5 - cx
+            let local_x = std.f32.fma(cos_v, dx, sin_v * dy)
+            let local_y = std.f32.fma(cos_v, dy, -(sin_v * dx))
+            if std.f32.abs(local_x) <= half_w && std.f32.abs(local_y) <= half_h {
+                let offset = (row.to_u64() * stride + column.to_u64()) * 3u64
+                pixels[offset] = PIC_KEY_R
+                pixels[offset + 1] = PIC_KEY_G
+                pixels[offset + 2] = PIC_KEY_B
+            }
+            column += 1
+        }
+        row += 1
+    }
+}
+
+fn max_i32(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+fn min_i32(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+
+fn paint(
+    mut pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) {
+    if w <= 0 || h <= 0 { return }
+    let wi = width.to_i32()
+    let hi = height.to_i32()
+    let x0 = max_i32(x, 0)
+    let y0 = max_i32(y, 0)
+    let x1 = min_i32(x + w, wi)
+    let y1 = min_i32(y + h, hi)
+    let stride = width.to_u64()
+    let row = y0
+    while row < y1 {
+        let column = x0
+        while column < x1 {
+            let offset = (row.to_u64() * stride + column.to_u64()) * 3u64
+            pixels[offset] = PIC_KEY_R
+            pixels[offset + 1] = PIC_KEY_G
+            pixels[offset + 2] = PIC_KEY_B
+            column += 1
+        }
+        row += 1
+    }
+}
+
+fn encode_png(width: u32, height: u32, pixels: Vec<u8>) -> Vec<u8> fails { RenderError } {
+    let stride = width.to_u64() * 3u64
+    let total = (stride + 1u64) * height.to_u64()
+    let raw = Vec.with_capacity<u8>(total)
+    let row: u64 = 0
+    while row < height.to_u64() {
+        raw.push(0u8)
+        let start = row * stride
+        let end = start + stride
+        let k = start
+        while k < end {
+            raw.push(pixels[k])
+            k += 1
+        }
+        row += 1
+    }
+    let png = Vec.new<u8>()
+    png.push(0x89); png.push(0x50); png.push(0x4E); png.push(0x47)
+    png.push(0x0D); png.push(0x0A); png.push(0x1A); png.push(0x0A)
+    let ihdr = Vec.new<u8>()
+    push_u32_be(mut ihdr, width)
+    push_u32_be(mut ihdr, height)
+    ihdr.push(8); ihdr.push(2); ihdr.push(0); ihdr.push(0); ihdr.push(0)
+    let ihdr_chunk = chunk([73, 72, 68, 82], ihdr)
+    for byte in ihdr_chunk { png.push(byte) }
+    let idat_chunk = chunk([73, 68, 65, 84], zlib_store(raw))
+    for byte in idat_chunk { png.push(byte) }
+    let iend_chunk = chunk([73, 69, 78, 68], [])
+    for byte in iend_chunk { png.push(byte) }
+    png
+}
+
+fn push_u32_be(mut v: Vec<u8>, value: u32) {
+    v.push(((value >> 24) & 255).to_u8())
+    v.push(((value >> 16) & 255).to_u8())
+    v.push(((value >> 8) & 255).to_u8())
+    v.push((value & 255).to_u8())
+}
+
+fn chunk(kind: [u8; 4], data: Vec<u8>) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    push_u32_be(mut out, data.len().to_u32())
+    for b in kind { out.push(b) }
+    for b in data { out.push(b) }
+    let crc = crc32(out.slice(4, out.len()))
+    push_u32_be(mut out, crc)
+    out
+}
+
+fn zlib_store(data: Vec<u8>) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    out.push(0x78)
+    out.push(0x01)
+    if data.len() == 0 {
+        out.push(1); out.push(0); out.push(0); out.push(0xFF); out.push(0xFF)
+    }
+    let index: u64 = 0
+    while index < data.len() {
+        let end = if index + 65535u64 < data.len() { index + 65535u64 } else { data.len() }
+        let len = end - index
+        let finished = end == data.len()
+        out.push(if finished { 1u8 } else { 0u8 })
+        let len16 = len.to_u16()
+        let inv = len16 ^ 65535u16
+        out.push((len16 & 255).to_u8())
+        out.push(((len16 >> 8) & 255).to_u8())
+        out.push((inv & 255).to_u8())
+        out.push(((inv >> 8) & 255).to_u8())
+        let k = index
+        while k < end {
+            out.push(data[k])
+            k += 1
+        }
+        index = end
+    }
+    push_u32_be(mut out, adler32(data))
+    out
+}
+
+fn adler32(data: Vec<u8>) -> u32 {
+    let a: u32 = 1u32
+    let b: u32 = 0u32
+    for byte in data {
+        a = (a + byte.to_u32()) % 65521u32
+        b = (b + a) % 65521u32
+    }
+    (b << 16u32) | a
+}
+
+fn crc32(data: [u8]) -> u32 {
+    let crc: u32 = 4294967295u32
+    for byte in data {
+        crc = crc ^ byte.to_u32()
+        let bit: u64 = 0
+        while bit < 8 {
+            let mask: u32 = if (crc & 1u32) == 1u32 { 0xEDB88320u32 } else { 0u32 }
+            crc = (crc >> 1u32) ^ mask
+            bit += 1
+        }
+    }
+    crc ^ 4294967295u32
+}

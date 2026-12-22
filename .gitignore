@@ -1,8 +1,7 @@
-/target
-/fuzz/target
-/fuzz/artifacts
-/smoke.png
-**/*.rs.bk
+.blood/
+/target/
+/keyloom
+/tools/firmware_scenarios/target/
 **/__pycache__/
 *.pyc
 .DS_Store

@@ -1,0 +1,7 @@
+Package {
+    name: "firmware_scenarios"
+    version: "0.1.0"
+    entry: "firmware_scenarios.main"
+    src: "src"
+    deps: [Dep { name: "keyloom", source: .Path { path: "../.." } }]
+}

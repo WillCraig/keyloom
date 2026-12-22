@@ -4,39 +4,39 @@ Keyloom is a native editor for ZMK `.keymap` files. The working name is keyloom.
 
 The `.keymap` bytes are the source of truth. A key change replaces one binding span. Comments, `#include` lines, `#define` lines, and the `behaviors` block stay where they were. Save writes the file that was opened. It does not flash the keyboard.
 
-## Direction (updated 2026-12-19; original 2026-12-08)
+## Direction (updated 2026-12-22; original 2026-12-08)
 
-**Rust first, desktop first.** Keyloom is the Rust app (a Rune window plus the `keyloom` command line) for **Mac, Linux and Windows**. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out. This replaces the earlier plan to move to an Apple-only SwiftUI app and to retire the desktop window from `main`. The desktop window moved from GPUI to Rune (#28; PR #76 added the Rune crate, then the cutover PR made Rune the default and removed GPUI, with git history as the fallback). Rune is pinned to one exact revision in `docs/rune-migration/PINS.md`; pin bumps are deliberate and re-gated.
+**Blood first, desktop first.** Keyloom is now a [Blood](https://blood-lang.org/) v0.0.19 app (a native Blood `ui` window plus the `keyloom` command line) for **Mac, Linux and Windows**. The full conversion from Rust + Rune to one Blood package landed on 2026-12-22: the CLI contract, byte-stable core, golden renders and editor behavior were ported with their tests. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out.
 
-The byte-preserving Rust core in `crates/keyloom-keymap` is the single source of truth for every UI, with its fuzz suite, `proptest` invariants, and line-coverage floor intact.
+The byte-preserving Blood core in `src/` (devicetree parser, `KeymapFile`, layout, catalog, modifiers, history, quick/replace, pictures, CLI, state and native `ui` window) is the single source of truth for every UI. Tests include fixture round-trips, splice invariants, bounded arbitrary-byte/truncation checks, CLI contracts, golden SVG/PNG renders and headless `ui.Scene` rendering.
 
 `docs/clique-parity.md` is the comparison with Clique, taken from public Kinesis and ZMK pages. Its "today" column describes the editor before search, undo, and the file commands. This file is the status. The parity doc is still the list of Clique behavior to match, and the reminder that keyloom writes its own sentences. `&kp` and `&mo` are the file format.
 
 This file has two parts. Direction, Architecture, and Milestones & Status are the plan and the current status. The detailed file-mode product roadmap further below is the spec for the editor and the CLI: the splice rule, the search catalog, the file commands, and the slice specs. Read Milestones & Status for what is done now. A statement in the file-mode sections about what this tree does or does not contain describes an earlier baseline; where the two differ, Milestones & Status and the code on `main` win.
 
-File-mode Next slices 1 to 9 shipped in the original editor, in slice order as #21, #22, #24, #25, #20, #23, #26, #27, and #44 (slice 9, replacing the open file with a keymap the person chooses); the cutover ported those behaviors and their tests to Rune. Headless editor, CLI, and skill tests (#19) and the Advantage360 Pro firmware safety gates (#32, `docs/firmware-safety.md`) also landed after the file-mode text was written. Later topics that appear in both parts, such as ZMK Studio, `macros.dtsi`, behaviors, and firmware, are kept in both places on purpose: the checklists give the status and the file-mode text keeps the fuller spec. The detailed file-mode sections below keep the original acceptance wording; the behavior is now covered by the Rune suite.
+File-mode Next slices 1 to 9 shipped in the original editor, in slice order as #21, #22, #24, #25, #20, #23, #26, #27, and #44 (slice 9, replacing the open file with a keymap the person chooses); the cutover ported those behaviors and their tests to Rune, and the 2026-12-22 Blood conversion ported them again with the CLI and render goldens. Headless editor, CLI, and skill tests (#19) and the Advantage360 Pro firmware safety gates (#32, `docs/firmware-safety.md`) also landed after the file-mode text was written. Later topics that appear in both parts, such as ZMK Studio, `macros.dtsi`, behaviors, and firmware, are kept in both places on purpose: the checklists give the status and the file-mode text keeps the fuller spec. The detailed file-mode sections below keep the original acceptance wording; the behavior is now covered by the Blood test suite (`bash script/test.sh`).
 
 ## Architecture
 
-- **Core parser & splicer (`crates/keyloom-keymap`)**: pure Rust (`unsafe_code = "forbid"`), tree-sitter-devicetree span splicing, 100-step undo/redo byte snapshots, `info.json` KLE layout math, plain-language action catalog, modifier combo synthesis, and quick-layout diff previews.
-- **Desktop app and CLI (`crates/keyloom` + `crates/keyloom-rune`)**: the default `keyloom` binary holds the `inspect`, `get`, `set`, `diff`, `validate`, `render`, and `import` commands plus the window entry; `crates/keyloom-rune` is the Rune UI library it links. A headless CLI build is part of the early release (#50).
-- **CI**: GitHub-hosted runners only (public repository; never self-hosted). Tests run on Ubuntu, macOS, and Windows, and a release build runs per OS.
+- **Core parser & splicer (`src/devicetree.blood`, `src/keymap.blood`, `src/*.blood`)**: pure Blood, byte-span devicetree parsing and splicing, 100-step undo/redo byte snapshots, `info.json` KLE layout math, plain-language action catalog, modifier combo synthesis, quick-layout diff previews, SVG/PNG renderer and git-derived version.
+- **Desktop app and CLI (`src/cli.blood`, `src/state.blood`, `src/app.blood`, `src/main.blood`)**: one Blood package builds the default `keyloom` binary with `inspect`, `get`, `set`, `diff`, `validate`, `render`, `import`, `--version` and the native Blood `ui` window. A headless CLI release is part of the early release (#50).
+- **CI**: GitHub-hosted runners only (public repository; never self-hosted). Tests run on Ubuntu and macOS with Blood; firmware scenario generation and ZMK firmware/behavior jobs run with the Blood `firmware_scenarios` tool. A release build runs per OS.
 - **Deferred, Apple**: `crates/keyloom-ffi` (UniFFI bridge), `apps/keyloom-apple` (SwiftUI), `.github/workflows/apple.yml`, and `script/build-xcframework.sh` came in with #30 and live only on the paused `swiftui-apple` branch (kept, never deleted). Will decided on 2026-12-08 to remove them from `main` with a revert PR (#51) and to leave `swiftui-apple` as-is and documented. They are not part of the desktop plan.
 
 ## Milestones & Status
 
 ### Desktop first (current)
-- [x] Rust/Rune editor on the shared core: file-mode slices 1 to 8, undo and redo, search, quick layouts, headless tests, the CLI, and the agent skill (GPUI removed in the 2026-12-19 cutover).
+- [x] Blood editor on the shared core: file-mode slices 1 to 8, undo and redo, search, quick layouts, headless tests, the CLI, and the agent skill. Full conversion from Rust + Rune completed 2026-12-22.
 - [x] Advantage360 Pro firmware safety gates (#32).
-- [x] Windows tests and the Windows build pass on GitHub-hosted runners.
+- [x] Windows tests and the Windows build passed on GitHub-hosted runners before the Blood conversion; Blood marks Windows experimental, so the current headless test matrix is Ubuntu and macOS (release workflow keeps a Windows build leg).
 - [ ] Windows check no longer allowed to fail, and added to branch protection (#45).
 - [x] `--version` (#43): reports the package version and the short git SHA.
-- [x] The git-derived versioning rule (#47): PATCH is the first-parent commit count from the baseline in `Cargo.toml`; `keyloom --version` reports it.
+- [x] The git-derived versioning rule (#47): PATCH is the first-parent commit count from `src/version.blood`; `keyloom --version` and `script/version.sh` report it.
 - [ ] Early command-line release for Mac, Linux, and Windows with checksums, plus an AUR package for Arch and Omarchy (#50).
 - [x] Slice 9: replace the open file with another keymap (#44).
 - [ ] `macros.dtsi` editor without a 12-macro cap, and structured editors for home-row mods, tap dance, and mod-morph, while preserving raw round-tripping.
 - [ ] Live ZMK Studio on the desktop (see "Live Studio, then MCP" below).
-- [x] Rune editor (#28): PR #76 added `crates/keyloom-rune` alongside GPUI; the cutover PR made Rune the default `keyloom` window and removed GPUI.
+- [x] Blood native `ui` window: replaced the Rust/Rune window on 2026-12-22 while preserving the 1240×760 editor, board, finder, modifiers, quick/replace previews, guide, close prompt and CLI.
 
 ### Deferred: iPad / Apple (paused on `swiftui-apple`; #29, #49)
 
@@ -173,15 +173,15 @@ Exit 0 means the command finished (`diff` stays 0 when the files differ). Exit 1
 
 #### Checks and builds
 
-Pull requests run fmt, clippy, `cargo deny`, `cargo machete`, typos, actionlint, `script/test.sh` on Ubuntu, macOS and Windows, `keyloom-keymap` line coverage with the floor in `coverage-floor.txt` (85), and the headless Rune smoke (`script/rune_smoke.sh`) in the `ci / smoke` job. The `smoke nightly` workflow runs the headless smoke on a schedule and by manual dispatch only, not on pull requests. The weekly fuzz target parses, then tries `replace_binding(0, 0, "&kp A")`, for 120 seconds. It is not a pull-request check.
+Pull requests run `blood check` and the git-derived version check (`ci / lint`), `script/test.sh` on Ubuntu and macOS, the full headless suite under the existing `ci / coverage` job name, and the built-binary headless smoke (`script/smoke.sh`) in `ci / smoke`. Firmware build/behavior/artifact jobs run with the Blood firmware scenario generator.
 
-Pushing `main` builds `keyloom-linux-x86_64`, `keyloom-macos-aarch64`, and `keyloom-windows-x86_64.exe` as workflow artifacts, and runs `keyloom validate` on the stock keymap with each one. The Windows build must pass. That workflow does not publish a download page and does not build keyboard firmware.
+Pushing `main` builds `keyloom-linux-x86_64`, `keyloom-macos-aarch64`, and `keyloom-windows-x86_64.exe` as workflow artifacts, and runs `keyloom validate` on the stock keymap with each one. That workflow does not publish a download page and does not build keyboard firmware.
 
 The corpus keymaps (corne, cradio, kyria, lily58, sofle) and `fixtures/synthetic/defines.keymap` round-trip and are valid CLI fixtures. `THIRD-PARTY.md` says they are test input, not product data. Opening one in the window without its own `info.json` draws the Advantage360.
 
 ### Next
 
-File mode only. Each slice is one pull request with a Rune (or keymap) test that saves a temp copy and checks the bytes outside the edit. Update this file and the "today" column in `docs/clique-parity.md` in that same slice.
+File mode only. Each slice is one pull request with a Blood test that saves a temp copy and checks the bytes outside the edit. Update this file and the "today" column in `docs/clique-parity.md` in that same slice.
 
 #### 1. The selected key, and the bindings the Adv360 files already use
 

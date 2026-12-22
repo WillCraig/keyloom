@@ -1,0 +1,198 @@
+namespace keyloom
+
+pub struct Modifier {
+    pub keycode: str
+    pub wrap: str
+    pub label: str
+}
+
+pub fn modifier_list() -> Vec<Modifier> {
+    let out = Vec.new<Modifier>()
+    out.push(Modifier { keycode: "LSHFT", wrap: "LS", label: "Left Shift" })
+    out.push(Modifier { keycode: "LCTRL", wrap: "LC", label: "Left Control" })
+    out.push(Modifier { keycode: "LALT", wrap: "LA", label: "Left Alt" })
+    out.push(Modifier { keycode: "LGUI", wrap: "LG", label: "Left Gui" })
+    out.push(Modifier { keycode: "RSHFT", wrap: "RS", label: "Right Shift" })
+    out.push(Modifier { keycode: "RCTRL", wrap: "RC", label: "Right Control" })
+    out.push(Modifier { keycode: "RALT", wrap: "RA", label: "Right Alt" })
+    out.push(Modifier { keycode: "RGUI", wrap: "RG", label: "Right Gui" })
+    out
+}
+
+pub fn modifier_for_keycode(code: str) -> Option<Modifier> {
+    let all = modifier_list()
+    for m in move all {
+        if m.keycode == code { return .Some(m) }
+    }
+    .None
+}
+
+pub fn modifier_for_wrap(wrap: str) -> Option<Modifier> {
+    let all = modifier_list()
+    for m in move all {
+        if m.wrap == wrap { return .Some(m) }
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+pub enum ModifierStyle {
+    Tap
+    Sticky
+    HoldTap
+}
+
+@derive(Copy, Eq)
+pub struct ModifierSet {
+    pub bits: u8
+}
+
+pub fn ModifierSet.new() -> ModifierSet { ModifierSet { bits: 0u8 } }
+
+pub fn ModifierSet.only(index: u64) -> ModifierSet {
+    let mods = ModifierSet.new()
+    mods.toggle(index)
+    mods
+}
+
+pub fn ModifierSet.with(indexes: Vec<u64>) -> ModifierSet {
+    let mods = ModifierSet.new()
+    for index in indexes { mods.toggle(index) }
+    mods
+}
+
+pub fn ModifierSet.toggle(mut mods: ModifierSet, index: u64) {
+    if index < 8u64 {
+        mods.bits = mods.bits ^ (1u8 << index.to_u8())
+    }
+}
+
+pub fn ModifierSet.contains(mods: ModifierSet, index: u64) -> bool {
+    if index >= 8u64 { return false }
+    ((mods.bits >> index.to_u8()) & 1u8) != 0u8
+}
+
+pub fn ModifierSet.is_empty(mods: ModifierSet) -> bool { mods.bits == 0u8 }
+
+fn chosen_modifiers(mods: ModifierSet) -> Vec<Modifier> {
+    let out = Vec.new<Modifier>()
+    let all = modifier_list()
+    let i: u64 = 0
+    while i < all.len() {
+        if mods.contains(i) {
+            out.push(Modifier {
+                keycode: all[i].keycode.clone()
+                wrap: all[i].wrap.clone()
+                label: all[i].label.clone()
+            })
+        }
+        i += 1
+    }
+    out
+}
+
+pub enum ModifierOutcome {
+    Wrote { note: Option<str> }
+    Kept { message: str }
+}
+
+const RAW_FIELD: str = "The raw field is the editor for that binding."
+const PICK_MODIFIER: str = "Pick a modifier."
+const STICKY_ONE: str = "Sticky is one modifier."
+const HOLD_ONE: str = "Hold-then-tap is one modifier."
+
+pub fn KeymapFile.apply_modifier(
+    mut f: KeymapFile,
+    layer: u64,
+    index: u64,
+    mods: ModifierSet,
+    style: ModifierStyle,
+) -> ModifierOutcome fails { EditError } {
+    let current = match f.binding(layer, index) {
+        .Some(text) => text
+        .None => fail EditError.OutOfRange
+    }
+    let keycode = match base_modifier_keycode(current) {
+        .Some(text) => text
+        .None => return ModifierOutcome.Kept { message: RAW_FIELD }
+    }
+    let planned = plan_modifier(keycode, mods, style)
+    let .Some((binding, note)) = planned else {
+        return ModifierOutcome.Kept { message: PICK_MODIFIER }
+    }
+    f.replace_binding(layer, index, binding)?
+    ModifierOutcome.Wrote { note }
+}
+
+fn plan_modifier(
+    keycode: str,
+    mods: ModifierSet,
+    style: ModifierStyle,
+) -> Option<(str, Option<str>)> {
+    let chosen = chosen_modifiers(mods)
+    if chosen.len() == 0 { return .None }
+    let first = chosen[0]
+    let tap = tap_form(keycode, chosen)
+    let one = chosen.len() == 1
+    let note: Option<str> = match style {
+        .Tap => .None
+        .Sticky | .HoldTap if one => .None
+        .Sticky => .Some(STICKY_ONE)
+        .HoldTap => .Some(HOLD_ONE)
+    }
+    let binding = match style {
+        .Sticky if one => "&sk ${first.keycode}"
+        .HoldTap if one => "&mt ${first.keycode} ${keycode}"
+        _ => tap
+    }
+    .Some((binding, note))
+}
+
+fn tap_form(keycode: str, chosen: Vec<Modifier>) -> str {
+    let body = keycode.clone()
+    let i = chosen.len()
+    while i > 0 {
+        body = "${chosen[i - 1].wrap}(${body})"
+        i -= 1
+    }
+    "&kp ${body}"
+}
+
+fn base_modifier_keycode(binding: str) -> Option<str> {
+    let cleaned = with_comments_removed(binding)
+    let trimmed = cleaned.trim()
+    if !trimmed.starts_with("&kp") { return .None }
+    let rest = trimmed[3..].trim()
+    if rest.len() == 0 { return .None }
+    unwrap_key(rest)
+}
+
+fn unwrap_key(text: str) -> Option<str> {
+    let t = text.trim()
+    if plain_token(t) { return .Some(t.clone()) }
+    let open = match find_open_modifier_paren(t) {
+        .Some(i) => i
+        .None => return .None
+    }
+    if !t.ends_with(")") { return .None }
+    let name = t[..open]
+    if !is_modifier_wrap(name) { return .None }
+    let inner = t[open + 1..t.len() - 1]
+    unwrap_key(inner)
+}
+
+fn find_open_modifier_paren(text: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '(' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+fn is_modifier_wrap(name: str) -> bool {
+    for m in modifier_list() {
+        if m.wrap == name { return true }
+    }
+    false
+}

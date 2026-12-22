@@ -1,14 +1,16 @@
 # Third-party notices
 
-keyloom is MIT. `cargo deny` refuses a dependency whose license is not in `deny.toml`. GPL is not on that list, so Zed's GPL editor crates cannot land here by accident. Nothing in this repository is copied from zmk.dev.
+keyloom is MIT. Nothing in this repository is copied from zmk.dev.
 
-Regenerate the crate list after a lockfile change:
+## Blood
 
-```sh
-cargo metadata --format-version 1 --locked \
-  | jq -r '.packages[] | select(.source != null) | "\(.name) \(.version) \(.license // "unknown") \(.repository // "")"' \
-  | sort -u
-```
+Keyloom is written in [Blood](https://blood-lang.org/) v0.0.19 (MIT, Copyright (c) 2026 Anomaly). `package.lock` pins the Blood packages used by the build:
+
+| Package | Source | License |
+| --- | --- | --- |
+| `ui`, `ui.app`, `abi`, `ui.authority`, `ui.doc`, `ui.handoff`, `ui.render_plan`, `ui.tokens` | [anomalyco/blood](https://github.com/anomalyco/blood) `pkg/` at tag `v0.0.19` | MIT (Copyright (c) 2026 Anomaly) |
+
+The `ui` package links native desktop shell code from its own package tree. On Linux that includes optional Wayland/XCB/xkbcommon, Vulkan/wgpu, FreeType/HarfBuzz and DBus system libraries; on macOS AppKit/Metal/CoreText/CoreGraphics/ImageIO; on Windows D3D12/DirectWrite/DComp/IMM32/UIA. Binaries built with Blood also carry the notices in the compiler toolchain's `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`.
 
 ## Fixtures
 
@@ -21,27 +23,3 @@ cargo metadata --format-version 1 --locked \
 | `fixtures/synthetic/*.keymap` | Written for these tests | MIT |
 
 The corpus is input for the byte-stable round trip. keyloom does not ship those keymaps as product data.
-
-## Rune
-
-| Component | Source | Pinned revision | License |
-| --- | --- | --- | --- |
-| `rune` and its sibling workspace crates (57 git packages; see `Cargo.lock`) | [anomalyco/rune](https://github.com/anomalyco/rune) | `c0dd5bae36d5f76eb437ba91a6dd8d1763adcf47` | MIT (Copyright (c) 2026 Anomaly); `rune-svg` is MIT AND BSD-3-Clause; `rune-text-fonts` is MIT AND OFL-1.1 |
-
-Rune is the Keyloom desktop UI: `crates/keyloom-rune` is linked into the default `keyloom` binary. The GPUI window and `gpui-kit` dependency were removed in the cutover. All Rune crates come from one pinned git revision, so `deny.toml` allows `https://github.com/anomalyco/rune` in `[sources].allow-git` while keeping `unknown-git = "deny"`. The rev-bump policy is in `docs/rune-migration/PINS.md`.
-
-Rune is MIT-licensed, but binaries built with it also carry Rune's third-party notices:
-
-- Rune `LICENSE` — MIT, Copyright (c) 2026 Anomaly.
-- Rune `THIRD_PARTY_NOTICES.md` — Chromium Windows cursor PNG files (BSD-3-Clause,
-  `crates/rune-el/src/input/cursor/*.png`); Win32 FFI bindings derived from
-  `windows-sys`/`windows-link` (MIT, `crates/rune-win32/LICENSE-MIT`, Windows
-  builds); and, only when the `math` feature is enabled, KaTeX fonts
-  (OFL-1.1) and RaTeX/unicode-normalization/wasmi. `math` is not in the
-  current dependency graph.
-- Bundled asset licenses in the current graph: Inter fonts (OFL-1.1,
-  `crates/rune-text-fonts/assets/Inter-LICENSE.txt`) and IBM Plex Mono
-  (OFL-1.1, `IBMPlexMono-LICENSE.txt` in the same crate); `rune-svg` path-stroke
-  code (BSD-3-Clause, `crates/rune-svg/LICENSE-BSD-3-CLAUSE`); `rune-brotli`
-  (`LICENSE-MIT` and `LICENSE-BSD-3-CLAUSE`); `rune-a11y`
-  (`THIRD_PARTY_NOTICES.md`: AccessKit, Chromium and kurbo notices).

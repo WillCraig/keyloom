@@ -1,0 +1,17 @@
+namespace keyloom
+
+test "version formula and fallback" {
+    assert compute_patch(1u64, 48u64, 1u64) == 48u64
+    assert compute_version("0.1", 1u64, 48u64, 1u64) == "0.1.48"
+    assert compute_version("0.1", 1u64, 1u64, 1u64) == "0.1.1"
+}
+
+test "git derived version is three dot numbers" {
+    provide { std.sys.Host } {
+        let v = version()
+        let parts = v.split(".")
+        assert parts.len() == 3
+        let sha = git_sha()
+        assert sha is .Some(_)
+    }
+}

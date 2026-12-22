@@ -1,0 +1,126 @@
+namespace keyloom
+
+test "keycap labels for adv360, mouse and parameterised bindings" {
+    assert key_label("&kp EQUAL") == "="
+    assert key_label("&kp N1") == "1"
+    assert key_label("&kp N") == "N"
+    assert key_label("&kp LS(N)") == "Shift N"
+    assert key_label("&kp Q") == "Q"
+    assert key_label("&kp BSPC") == "Bksp"
+    assert key_label("&mo 2") == "Mo 2"
+    assert key_label("&trans") == "·"
+    assert key_label("&none") == ""
+    assert key_label("&bt BT_SEL 0") == "BT 0"
+    assert key_label("&msc MOVE_X(-64)") == "X-64"
+    assert key_label("&mmv MOVE_UP") == "M↑"
+    assert key_label("&mkp LCLK") == "Lmb"
+    assert key_label("&lt 2 TAB") == "Lt 2 Tab"
+    assert key_label("&mkp MB4") == "Mb4"
+    assert key_label("&stp STP_BAT") == "Bat"
+    assert key_label("&stp STP_OTHER") == "stp"
+    assert key_label("&kp KP_PLUS") == "K+"
+    assert key_label("&kp KP_N0") == "KP_N0"
+    assert key_label("&macro_ver") == "Ver"
+    assert key_label("&sys_reset") == "Reset"
+    assert key_label("&bootloader") == "Reset"
+    assert key_label("&msc MOVE_X(32)") == "X32"
+    assert key_label("&sk LSHFT") == "Sk Shift"
+    assert key_label("&sk RCTRL") == "Sk Ctrl"
+    assert key_label("&sk LGUI") == "Sk Gui"
+    assert key_label("&mt LSHFT Q") == "Mt Shift Q"
+    assert key_label("&mt LGUI ENTER") == "Mt Gui Enter"
+    assert key_label("&mt LSHFT FOO") == "Mt Shift FOO"
+    assert key_label("&kp LS(Q)") == "Shift Q"
+    assert key_label("&kp LS(LC(Q))") == "Shift+Ctrl Q"
+    assert key_label("&sk") == "sk"
+    assert key_label("&mt LSHFT") == "mt"
+    assert key_label("&lt") == "Lt"
+    assert key_label("&kp /* why */ A") == "A"
+    assert key_label("&kp /*a*/ /*b*/ A") == "A"
+    assert key_label("&lt /*c*/ 2 TAB") == "Lt 2 Tab"
+    assert key_label("&lt 2 /*d*/ TAB") == "Lt 2 Tab"
+    assert key_label("&mo /*c*/ 2") == "Mo 2"
+    assert key_label("&bt BT_SEL /*c*/ 0") == "BT 0"
+    assert key_label("&kp // why\n A") == "A"
+    assert key_label("&msc /*c*/ MOVE_X(-64)") == "X-64"
+}
+
+test "modifier row writes tap, sticky and hold-then-tap one binding at a time" {
+    let source = "#include <dt-bindings/zmk/keys.h>\n/* neighbor */\n/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            bindings = <\n                &kp Q &kp W\n            >;\n        };\n    };\n};\n"
+    let file = KeymapFile.parse(source)?
+    let outcome = file.apply_modifier(0, 0, ModifierSet.only(0), .Tap)?
+    assert outcome is .Wrote { note: .None }
+    assert file.binding(0, 0) == .Some("&kp LS(Q)")
+    assert file.binding(0, 1) == .Some("&kp W")
+    assert file.source.contains("/* neighbor */")
+
+    let f2 = KeymapFile.parse(source)?
+    let o2 = f2.apply_modifier(0, 0, ModifierSet.only(0), .Sticky)?
+    assert o2 is .Wrote { note: .None }
+    assert f2.binding(0, 0) == .Some("&sk LSHFT")
+
+    let f3 = KeymapFile.parse(source)?
+    let o3 = f3.apply_modifier(0, 0, ModifierSet.only(0), .HoldTap)?
+    assert o3 is .Wrote { note: .None }
+    assert f3.binding(0, 0) == .Some("&mt LSHFT Q")
+
+    let idx = Vec.new<u64>()
+    idx.push(0)
+    idx.push(1)
+    let f4 = KeymapFile.parse(source)?
+    let o4 = f4.apply_modifier(0, 0, ModifierSet.with(idx), .Sticky)?
+    assert o4 is .Wrote { note: .Some("Sticky is one modifier.") }
+    assert f4.binding(0, 0) == .Some("&kp LS(LC(Q))")
+
+    let idx2 = Vec.new<u64>()
+    idx2.push(0)
+    idx2.push(1)
+    let f5 = KeymapFile.parse(source)?
+    let o5 = f5.apply_modifier(0, 0, ModifierSet.with(idx2), .HoldTap)?
+    assert o5 is .Wrote { note: .Some("Hold-then-tap is one modifier.") }
+    assert f5.binding(0, 0) == .Some("&kp LS(LC(Q))")
+    assert f5.binding(0, 1) == .Some("&kp W")
+
+    let all_idx = Vec.new<u64>()
+    for i in 0..8u64 { all_idx.push(i) }
+    let f6 = KeymapFile.parse(source)?
+    let _ = f6.apply_modifier(0, 0, ModifierSet.with(all_idx), .Tap)?
+    assert f6.binding(0, 0) == .Some("&kp LS(LC(LA(LG(RS(RC(RA(RG(Q))))))))")
+
+    let f7 = KeymapFile.parse(source)?
+    let _ = f7.apply_modifier(0, 0, ModifierSet.only(7), .Sticky)?
+    assert f7.binding(0, 0) == .Some("&sk RGUI")
+
+    let f8 = KeymapFile.parse(source)?
+    f8.replace_binding(0, 0, "&kp LS(Q)")?
+    let _ = f8.apply_modifier(0, 0, ModifierSet.only(1), .Tap)?
+    assert f8.binding(0, 0) == .Some("&kp LC(Q)")
+
+    let f9 = KeymapFile.parse(source)?
+    let before = f9.source.clone()
+    let o9 = f9.apply_modifier(0, 0, ModifierSet.new(), .Tap)?
+    assert o9 is .Kept { message: "Pick a modifier." }
+    assert f9.source == before
+
+    let f10 = KeymapFile.parse(source)?
+    f10.replace_binding(0, 0, "&kp FOO(Q)")?
+    let before10 = f10.source.clone()
+    let o10 = f10.apply_modifier(0, 0, ModifierSet.only(0), .Tap)?
+    assert o10 is .Kept { message: "The raw field is the editor for that binding." }
+    assert f10.source == before10
+
+    let f11 = KeymapFile.parse(source)?
+    let o11 = f11.apply_modifier(0, 0, ModifierSet.only(0), .Sticky)?
+    assert o11 is .Wrote { note: .None }
+    // missing key/index
+    let f12 = KeymapFile.parse(source)?
+    let before12 = f12.source.clone()
+    let bad = try { f12.apply_modifier(0, 9, ModifierSet.only(0), .Tap)?; false } catch { _ => true }
+    assert bad
+    assert f12.source == before12
+
+    let commented = source.replace("&kp Q", "&kp /*c*/ Q")
+    let f13 = KeymapFile.parse(commented)?
+    let _ = f13.apply_modifier(0, 0, ModifierSet.only(0), .Tap)?
+    assert f13.binding(0, 0) == .Some("&kp LS(Q)")
+}

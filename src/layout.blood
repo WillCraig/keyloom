@@ -1,0 +1,203 @@
+namespace keyloom
+
+pub struct PhysicalKey {
+    pub legend: str
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub rotation_deg: f32
+    pub origin_x: f32
+    pub origin_y: f32
+}
+
+pub struct PhysicalLayout {
+    pub keys: Vec<PhysicalKey>
+}
+
+pub fn PhysicalLayout.parse(json: str) -> PhysicalLayout fails { LayoutError } {
+    let doc = std.json.Doc.parse(json) catch {
+        std.json.Bad { .. } => fail LayoutError.Json { detail: "invalid JSON" }
+    }
+    let root = doc.root()
+    let layouts = match root.get("layouts") {
+        .Some(node) => node
+        .None => fail LayoutError.Json { detail: "missing layouts" }
+    }
+    let entry = match layouts.get("LAYOUT") {
+        .Some(node) => node
+        .None => fail LayoutError.MissingLayout
+    }
+    let arr = match entry.get("layout") {
+        .Some(node) => node
+        .None => fail LayoutError.Json { detail: "missing layout array" }
+    }
+    let keys = Vec.new<PhysicalKey>()
+    let it = arr.elems()
+    while it.next(arr) is .Some(item) {
+        if !item.is_object() {
+            fail LayoutError.Json { detail: "layout key is not an object" }
+        }
+        let legend = match item.get("label") {
+            .Some(v) => match v.as_str() {
+                .Some(s) => s
+                .None => fail LayoutError.Json { detail: "layout label is not text" }
+            }
+            .None => fail LayoutError.Json { detail: "layout key has no label" }
+        }
+        let x = required_number(item, "x")?
+        let y = required_number(item, "y")?
+        let w = optional_number(item, "w", 0.0)
+        let h = optional_number(item, "h", 0.0)
+        let r = optional_number(item, "r", 0.0)
+        let rx = optional_number(item, "rx", 0.0)
+        let ry = optional_number(item, "ry", 0.0)
+        keys.push(PhysicalKey {
+            legend
+            x
+            y
+            w: if w == 0.0 { 1.0 } else { w }
+            h: if h == 0.0 { 1.0 } else { h }
+            rotation_deg: r
+            origin_x: rx
+            origin_y: ry
+        })
+    }
+    PhysicalLayout { keys }
+}
+
+fn required_number(node: std.json.DocNode, key: str) -> f32 fails { LayoutError } {
+    let field = match node.get(key) {
+        .Some(v) => v
+        .None => fail LayoutError.Json { detail: "layout key missing ${key}" }
+    }
+    match field.as_f64() {
+        .Some(v) => v.to_f32()
+        .None => fail LayoutError.Json { detail: "layout field ${key} is not a number" }
+    }
+}
+
+fn optional_number(node: std.json.DocNode, key: str, fallback: f32) -> f32 {
+    match node.get(key) {
+        .Some(v) => match v.as_f64() {
+            .Some(n) => n.to_f32()
+            .None => fallback
+        }
+        .None => fallback
+    }
+}
+
+pub fn PhysicalLayout.keys(l: PhysicalLayout) -> Vec<PhysicalKey> {
+    let out = Vec.new<PhysicalKey>()
+    for key in l.keys {
+        out.push(PhysicalKey {
+            legend: key.legend.clone()
+            x: key.x
+            y: key.y
+            w: key.w
+            h: key.h
+            rotation_deg: key.rotation_deg
+            origin_x: key.origin_x
+            origin_y: key.origin_y
+        })
+    }
+    out
+}
+
+pub fn PhysicalLayout.key(l: PhysicalLayout, index: u64) -> Option<PhysicalKey> {
+    if index >= l.keys.len() { return .None }
+    let key = l.keys[index]
+    .Some(PhysicalKey {
+        legend: key.legend.clone()
+        x: key.x
+        y: key.y
+        w: key.w
+        h: key.h
+        rotation_deg: key.rotation_deg
+        origin_x: key.origin_x
+        origin_y: key.origin_y
+    })
+}
+
+pub fn PhysicalLayout.len(l: PhysicalLayout) -> u64 { l.keys.len() }
+pub fn PhysicalLayout.is_empty(l: PhysicalLayout) -> bool { l.keys.len() == 0u64 }
+
+pub fn rotate_clockwise(point: (f32, f32), origin: (f32, f32), degrees: f32) -> (f32, f32) {
+    if degrees == 0.0 { return point }
+    let radians = degrees * (std.f32.PI / 180.0)
+    let (sin_v, cos_v) = std.f32.sin_cos(radians)
+    let dx = point.0 - origin.0
+    let dy = point.1 - origin.1
+    (
+        origin.0 + cos_v * dx - sin_v * dy,
+        origin.1 + sin_v * dx + cos_v * dy
+    )
+}
+
+pub fn PhysicalLayout.key_center(l: PhysicalLayout, index: u64) -> Option<(f32, f32)> {
+    if index >= l.keys.len() { return .None }
+    let key = l.keys[index]
+    let center = (key.x + key.w / 2.0, key.y + key.h / 2.0)
+    .Some(rotate_clockwise(center, (key.origin_x, key.origin_y), key.rotation_deg))
+}
+
+pub fn PhysicalLayout.key_corners(l: PhysicalLayout, index: u64) -> Option<[(f32, f32); 4]> {
+    if index >= l.keys.len() { return .None }
+    let key = l.keys[index]
+    let corners: [(f32, f32); 4] = [
+        (key.x, key.y),
+        (key.x + key.w, key.y),
+        (key.x + key.w, key.y + key.h),
+        (key.x, key.y + key.h)
+    ]
+    let origin = (key.origin_x, key.origin_y)
+    let out: [(f32, f32); 4] = [
+        rotate_clockwise(corners[0], origin, key.rotation_deg),
+        rotate_clockwise(corners[1], origin, key.rotation_deg),
+        rotate_clockwise(corners[2], origin, key.rotation_deg),
+        rotate_clockwise(corners[3], origin, key.rotation_deg)
+    ]
+    .Some(out)
+}
+
+pub fn PhysicalLayout.hit_test(l: PhysicalLayout, x: f32, y: f32) -> Option<u64> {
+    let found: Option<u64> = .None
+    let best = std.f32.MAX
+    let index: u64 = 0
+    while index < l.keys.len() {
+        let key = l.keys[index]
+        let local = rotate_clockwise((x, y), (key.origin_x, key.origin_y), -key.rotation_deg)
+        let inside = local.0 >= key.x && local.0 < key.x + key.w
+            && local.1 >= key.y && local.1 < key.y + key.h
+        if inside {
+            let center = PhysicalLayout.key_center(l, index)
+            if center is .Some((cx, cy)) {
+                let dx = cx - x
+                let dy = cy - y
+                let distance = dx * dx + dy * dy
+                if distance < best {
+                    best = distance
+                    found = .Some(index)
+                }
+            }
+        }
+        index += 1
+    }
+    found
+}
+
+pub fn PhysicalLayout.extent(l: PhysicalLayout) -> (f32, f32) {
+    let max_x: f32 = 0.0
+    let max_y: f32 = 0.0
+    let index: u64 = 0
+    while index < l.keys.len() {
+        if PhysicalLayout.key_corners(l, index) is .Some(corners) {
+            for point in corners {
+                if point.0 > max_x { max_x = point.0 }
+                if point.1 > max_y { max_y = point.1 }
+            }
+        }
+        index += 1
+    }
+    (max_x, max_y)
+}
