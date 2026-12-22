@@ -1,0 +1,921 @@
+namespace keyloom
+
+/// A half-open byte range into a source string.
+@derive(Copy, Eq)
+pub struct Span {
+    pub start: u64
+    pub end: u64
+}
+
+@derive(Copy, Eq)
+pub enum DirectiveKind {
+    Include
+    Define
+}
+
+pub struct Directive {
+    pub kind: DirectiveKind
+    pub text: str
+}
+
+@derive(Copy, Eq)
+pub enum CellKind {
+    Reference
+    Call
+    Identifier
+}
+
+@derive(Copy, Eq)
+pub struct CellToken {
+    pub kind: CellKind
+    pub start: u64
+    pub end: u64
+    pub comma: bool
+}
+
+@derive(Copy, Eq)
+pub enum ValueKind {
+    None
+    String
+    Cells
+    Other
+}
+
+pub struct RawProperty {
+    pub name: str
+    pub span: Span
+    pub value: Option<Span>
+    pub value_kind: ValueKind
+    pub cells: Vec<CellToken>
+}
+
+pub struct RawLayer {
+    pub name: str
+    pub node: Span
+    pub display_name: Option<str>
+    pub display_value: Option<Span>
+    pub reserved: bool
+    pub status_property: Option<Span>
+    pub bindings_property: Option<Span>
+    pub binding_spans: Vec<Span>
+}
+
+pub struct ParsedDoc {
+    pub layers: Vec<RawLayer>
+    pub directives: Vec<Directive>
+}
+
+struct Parser {
+    src: str
+    pos: u64
+    directives: Vec<Directive>
+    keymap_layers: Option<Vec<RawLayer>>
+}
+
+fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11u8 || b == 12u8
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        || b == '_' || b == '-' || b == '.' || b == '+' || b == '@' || b == '?' || b == ','
+}
+
+fn is_name_byte(b: u8) -> bool {
+    is_ident_byte(b) || b == '#'
+}
+
+fn is_ref_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+fn at_end(p: Parser) -> bool {
+    p.pos >= p.src.len()
+}
+
+fn peek(p: Parser) -> u8 {
+    if p.pos < p.src.len() { p.src.byte(p.pos) } else { 0u8 }
+}
+
+fn starts_with_at(p: Parser, text: str) -> bool {
+    let n = text.len()
+    if p.pos + n > p.src.len() { return false }
+    let i: u64 = 0
+    while i < n {
+        if p.src.byte(p.pos + i) != text.byte(i) { return false }
+        i += 1
+    }
+    true
+}
+
+pub fn with_comments_removed(text: str) -> str {
+    let out = ""
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        let b = text.byte(i)
+        if b == '"' {
+            out.push("\"")
+            i += 1
+            while i < n {
+                let c = text.byte(i)
+                out.push_byte(c)
+                i += 1
+                if c == '\\' && i < n {
+                    out.push_byte(text.byte(i))
+                    i += 1
+                } else if c == '"' {
+                    break
+                }
+            }
+        } else if b == '/' && i + 1 < n && text.byte(i + 1) == '*' {
+            out.push(" ")
+            i += 2
+            while i + 1 < n && !(text.byte(i) == '*' && text.byte(i + 1) == '/') {
+                i += 1
+            }
+            i = if i + 2 <= n { i + 2 } else { n }
+        } else if b == '/' && i + 1 < n && text.byte(i + 1) == '/' {
+            while i < n && text.byte(i) != '\n' { i += 1 }
+            if i < n {
+                out.push_byte('\n')
+                i += 1
+            }
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out
+}
+
+fn push_byte_utf8(mut text: str, b: u8) {
+    text.push_byte(b)
+}
+
+fn directive_keyword(p: Parser) -> (bool, bool) {
+    if peek(p) != '#' { return (false, false) }
+    let inc = starts_with_at(p, "#include")
+    let def = starts_with_at(p, "#define")
+    (inc, def)
+}
+
+fn is_any_directive(p: Parser) -> bool {
+    if peek(p) != '#' { return false }
+    starts_with_at(p, "#include") || starts_with_at(p, "#define")
+        || starts_with_at(p, "#if") || starts_with_at(p, "#elif")
+        || starts_with_at(p, "#else") || starts_with_at(p, "#endif")
+        || starts_with_at(p, "#undef") || starts_with_at(p, "#pragma")
+        || starts_with_at(p, "#error") || starts_with_at(p, "#warning")
+}
+
+fn read_directive(mut p: Parser) -> bool {
+    if !is_any_directive(p) { return false }
+    let start = p.pos
+    let line_end = p.src.len()
+    let at = p.pos
+    while at < p.src.len() {
+        let b = p.src.byte(at)
+        if b == '\n' {
+            // A backslash immediately before the newline continues the directive.
+            if at > start && p.src.byte(at - 1) == '\\' {
+                at += 1
+                continue
+            }
+            line_end = at
+            break
+        }
+        at += 1
+    }
+    let raw = p.src[start..line_end]
+    let (inc, def) = directive_keyword(p)
+    if inc || def {
+        p.directives.push(Directive {
+            kind: if inc { .Include } else { .Define }
+            text: raw.trim()
+        })
+    }
+    p.pos = if line_end < p.src.len() { line_end + 1 } else { line_end }
+    true
+}
+
+/// Skip whitespace, comments and preprocessor directive lines.
+fn skip_trivia(mut p: Parser) fails { ParseError } {
+    loop {
+        if at_end(p) { return }
+        let b = peek(p)
+        if is_space(b) {
+            p.pos += 1
+            continue
+        }
+        if b == '/' && p.pos + 1 < p.src.len() {
+            let next = p.src.byte(p.pos + 1)
+            if next == '/' {
+                p.pos += 2
+                while p.pos < p.src.len() && p.src.byte(p.pos) != '\n' { p.pos += 1 }
+                continue
+            }
+            if next == '*' {
+                p.pos += 2
+                let closed = false
+                while p.pos + 1 < p.src.len() {
+                    if p.src.byte(p.pos) == '*' && p.src.byte(p.pos + 1) == '/' {
+                        p.pos += 2
+                        closed = true
+                        break
+                    }
+                    p.pos += 1
+                }
+                if !closed { fail ParseError.Syntax { detail: "unterminated comment" } }
+                continue
+            }
+        }
+        if b == '#' {
+            let (inc, def) = directive_keyword(p)
+            if inc || def || is_any_directive(p) {
+                let _ = read_directive(mut p)
+                continue
+            }
+        }
+        return
+    }
+}
+
+fn parse_quoted(mut p: Parser) fails { ParseError } {
+    // At opening quote.
+    p.pos += 1
+    while p.pos < p.src.len() {
+        let b = p.src.byte(p.pos)
+        p.pos += 1
+        if b == '\\' {
+            if p.pos >= p.src.len() {
+                fail ParseError.Syntax { detail: "unterminated string" }
+            }
+            p.pos += 1
+        } else if b == '"' {
+            return
+        } else if b == '\n' || b == '\r' {
+            fail ParseError.Syntax { detail: "newline in string" }
+        }
+    }
+    fail ParseError.Syntax { detail: "unterminated string" }
+}
+
+fn parse_call_parens(mut p: Parser, mut comma: bool) fails { ParseError } {
+    // At '('.
+    let depth: u64 = 0
+    while p.pos < p.src.len() {
+        let b = p.src.byte(p.pos)
+        if b == '"' {
+            let _ = parse_quoted(mut p)?
+            continue
+        }
+        if b == '/' && p.pos + 1 < p.src.len() {
+            let next = p.src.byte(p.pos + 1)
+            if next == '/' {
+                p.pos += 2
+                while p.pos < p.src.len() && p.src.byte(p.pos) != '\n' { p.pos += 1 }
+                continue
+            }
+            if next == '*' {
+                p.pos += 2
+                let closed = false
+                while p.pos + 1 < p.src.len() {
+                    if p.src.byte(p.pos) == '*' && p.src.byte(p.pos + 1) == '/' {
+                        p.pos += 2
+                        closed = true
+                        break
+                    }
+                    p.pos += 1
+                }
+                if !closed { fail ParseError.Syntax { detail: "unterminated comment" } }
+                continue
+            }
+        }
+        if b == '(' {
+            depth += 1
+            p.pos += 1
+        } else if b == ')' {
+            if depth == 0 { fail ParseError.Syntax { detail: "unexpected )" } }
+            depth -= 1
+            p.pos += 1
+            if depth == 0 { return }
+        } else if b == ',' {
+            comma = true
+            p.pos += 1
+        } else if b == '\n' || b == '\r' || b == ';' || b == '{' || b == '}' {
+            fail ParseError.Syntax { detail: "bad call expression" }
+        } else {
+            p.pos += 1
+        }
+    }
+    fail ParseError.Syntax { detail: "unterminated (" }
+}
+
+fn read_ident_token(mut p: Parser) -> str {
+    let start = p.pos
+    while p.pos < p.src.len() {
+        let b = p.src.byte(p.pos)
+        if is_ref_byte(b) { p.pos += 1 } else { break }
+    }
+    if p.pos == start { return "" }
+    p.src[start..p.pos].clone()
+}
+
+fn parse_cell_tokens(mut p: Parser, limit: u64) -> Vec<CellToken> fails { ParseError } {
+    // p.pos is just after '<'; parse through the matching '>' and advance past it.
+    // `limit` is the enclosing property end (semicolon or source end).
+    let tokens = Vec.new<CellToken>()
+    while p.pos < limit {
+        let b = p.src.byte(p.pos)
+        if is_space(b) {
+            p.pos += 1
+            continue
+        }
+        if b == '/' && p.pos + 1 < p.src.len() {
+            let next = p.src.byte(p.pos + 1)
+            if next == '/' {
+                p.pos += 2
+                while p.pos < limit && p.src.byte(p.pos) != '\n' { p.pos += 1 }
+                continue
+            }
+            if next == '*' {
+                p.pos += 2
+                let closed = false
+                while p.pos + 1 < limit {
+                    if p.src.byte(p.pos) == '*' && p.src.byte(p.pos + 1) == '/' {
+                        p.pos += 2
+                        closed = true
+                        break
+                    }
+                    p.pos += 1
+                }
+                if !closed { fail ParseError.Syntax { detail: "unterminated comment" } }
+                continue
+            }
+            // A lone slash is not a cell token.
+            fail ParseError.Syntax { detail: "unexpected / in bindings" }
+        }
+        if b == '>' {
+            p.pos += 1
+            return tokens
+        }
+        if b == '&' {
+            let start = p.pos
+            p.pos += 1
+            let name = read_ident_token(mut p)
+            if name.len() == 0 { fail ParseError.Syntax { detail: "empty reference" } }
+            tokens.push(CellToken { kind: .Reference, start, end: p.pos, comma: false })
+            continue
+        }
+        if is_ref_byte(b) {
+            let start = p.pos
+            let _ = read_ident_token(mut p)
+            if p.pos < limit && p.src.byte(p.pos) == '(' {
+                let comma: bool = false
+                parse_call_parens(mut p, mut comma)?
+                tokens.push(CellToken { kind: .Call, start, end: p.pos, comma })
+            } else {
+                tokens.push(CellToken { kind: .Identifier, start, end: p.pos, comma: false })
+            }
+            continue
+        }
+        if b == ',' {
+            // A comma between cell groups is not a binding token itself.
+            p.pos += 1
+            continue
+        }
+        fail ParseError.Syntax { detail: "unexpected byte in bindings" }
+    }
+    fail ParseError.Syntax { detail: "unterminated <" }
+}
+
+fn group_binding_spans(tokens: Vec<CellToken>) -> Option<Vec<Span>> {
+    let spans = Vec.new<Span>()
+    let i: u64 = 0
+    while i < tokens.len() {
+        let t = tokens[i]
+        if t.kind is .Reference {
+            let start = t.start
+            let end = t.end
+            i += 1
+            while i < tokens.len() {
+                let next = tokens[i]
+                let starts = next.kind is .Reference || (next.kind is .Call && next.comma)
+                if starts { break }
+                end = next.end
+                i += 1
+            }
+            spans.push(Span { start, end })
+        } else if t.kind is .Call || t.kind is .Identifier {
+            spans.push(Span { start: t.start, end: t.end })
+            i += 1
+        } else {
+            return .None
+        }
+    }
+    .Some(spans)
+}
+
+fn skip_generic_value(mut p: Parser) -> (Span, u64) fails { ParseError } {
+    // p.pos is at the first value byte. Consume a property value up to `;` at depth 0.
+    // Returns the value's trimmed span and the position of its terminating semicolon.
+    let start = p.pos
+    let last_end = start
+    let angles: u64 = 0
+    let parens: u64 = 0
+    let brackets: u64 = 0
+    let braces: u64 = 0
+    while p.pos < p.src.len() {
+        let b = p.src.byte(p.pos)
+        if b == '/' && p.pos + 1 < p.src.len() {
+            let next = p.src.byte(p.pos + 1)
+            if next == '/' {
+                p.pos += 2
+                while p.pos < p.src.len() && p.src.byte(p.pos) != '\n' { p.pos += 1 }
+                continue
+            }
+            if next == '*' {
+                p.pos += 2
+                let closed = false
+                while p.pos + 1 < p.src.len() {
+                    if p.src.byte(p.pos) == '*' && p.src.byte(p.pos + 1) == '/' {
+                        p.pos += 2
+                        closed = true
+                        break
+                    }
+                    p.pos += 1
+                }
+                if !closed { fail ParseError.Syntax { detail: "unterminated comment" } }
+                continue
+            }
+        }
+        if b == '"' {
+            parse_quoted(mut p)?
+            last_end = p.pos
+            continue
+        }
+        if is_space(b) {
+            p.pos += 1
+            continue
+        }
+        if b == ';' && angles == 0 && parens == 0 && brackets == 0 && braces == 0 {
+            return (Span { start, end: last_end }, p.pos)
+        }
+        match b {
+            '<' => angles += 1
+            '>' => { if angles == 0 { fail ParseError.Syntax { detail: "unexpected >" } }; angles -= 1 }
+            '(' => parens += 1
+            ')' => { if parens == 0 { fail ParseError.Syntax { detail: "unexpected )" } }; parens -= 1 }
+            '[' => brackets += 1
+            ']' => { if brackets == 0 { fail ParseError.Syntax { detail: "unexpected ]" } }; brackets -= 1 }
+            '{' => braces += 1
+            '}' => {
+                if braces == 0 {
+                    fail ParseError.Syntax { detail: "missing ; before }" }
+                }
+                braces -= 1
+            }
+            _ => {}
+        }
+        p.pos += 1
+        last_end = p.pos
+    }
+    fail ParseError.Syntax { detail: "unterminated property" }
+}
+
+fn parse_property_name(mut p: Parser) -> str {
+    let start = p.pos
+    while p.pos < p.src.len() {
+        let b = p.src.byte(p.pos)
+        if is_name_byte(b) { p.pos += 1 } else { break }
+    }
+    p.src[start..p.pos].clone()
+}
+
+fn parse_layer(mut p: Parser) fails { ParseError } {
+    // p.pos is just after the opening '{' of a layer node, whose name is `name`.
+    // This helper is called from parse_node_body with an explicit layer name.
+}
+
+fn parse_keymap_body(mut p: Parser) -> Vec<RawLayer> fails { ParseError } {
+    let layers = Vec.new<RawLayer>()
+    loop {
+        skip_trivia(mut p)?
+        if at_end(p) { fail ParseError.Syntax { detail: "unterminated keymap" } }
+        if peek(p) == '}' {
+            p.pos += 1
+            return layers
+        }
+        let stmt_start = p.pos
+        let first = parse_property_name(mut p)
+        if first.len() == 0 {
+            fail ParseError.Syntax { detail: "unexpected byte in keymap" }
+        }
+        skip_trivia(mut p)?
+        let node_name = first
+        while peek(p) == ':' {
+            p.pos += 1
+            skip_trivia(mut p)?
+            node_name = parse_property_name(mut p)
+            if node_name.len() == 0 { fail ParseError.Syntax { detail: "missing node name" } }
+            skip_trivia(mut p)?
+        }
+        if peek(p) == '{' {
+            p.pos += 1
+            let layer = parse_layer_body(mut p, move node_name, stmt_start)?
+            skip_trivia(mut p)?
+            if peek(p) != ';' { fail ParseError.Syntax { detail: "expected ; after layer" } }
+            p.pos += 1
+            layer.node.end = p.pos
+            layers.push(move layer)
+        } else if peek(p) == '=' || peek(p) == ';' {
+            let _ = consume_property_rest(mut p, node_name)?
+        } else {
+            fail ParseError.Syntax { detail: "unexpected token in keymap" }
+        }
+    }
+}
+
+fn parse_layer_body(mut p: Parser, move name: str, node_start: u64) -> RawLayer fails { ParseError } {
+    let display_name: Option<str> = .None
+    let display_value: Option<Span> = .None
+    let reserved: bool = false
+    let status_property: Option<Span> = .None
+    let bindings_property: Option<Span> = .None
+    let binding_spans: Vec<Span> = []
+    loop {
+        skip_trivia(mut p)?
+        if at_end(p) { fail ParseError.Syntax { detail: "unterminated node" } }
+        if peek(p) == '}' {
+            let node_end = p.pos + 1
+            p.pos += 1
+            return RawLayer {
+                name
+                node: Span { start: node_start, end: node_end }
+                display_name
+                display_value
+                reserved
+                status_property
+                bindings_property
+                binding_spans
+            }
+        }
+        let prop_start = p.pos
+        let prop_name = parse_property_name(mut p)
+        if prop_name.len() == 0 {
+            fail ParseError.Syntax { detail: "unexpected byte in layer" }
+        }
+        skip_trivia(mut p)?
+        if peek(p) == '{' || peek(p) == ':' {
+            // A nested node inside a layer. Validate it and ignore its properties.
+            let name2 = prop_name
+            while peek(p) == ':' {
+                p.pos += 1
+                skip_trivia(mut p)?
+                name2 = parse_property_name(mut p)
+                if name2.len() == 0 { fail ParseError.Syntax { detail: "missing node name" } }
+                skip_trivia(mut p)?
+            }
+            if peek(p) != '{' { fail ParseError.Syntax { detail: "expected {" } }
+            p.pos += 1
+            let _ = parse_layer_body(mut p, move name2, prop_start)?
+            skip_trivia(mut p)?
+            if peek(p) != ';' { fail ParseError.Syntax { detail: "expected ; after node" } }
+            p.pos += 1
+            continue
+        }
+        let (prop_span, value_span, value_kind, cells) = consume_property(mut p, prop_start, prop_name)?
+        if prop_name == "display-name" && display_value is .None {
+            display_value = .Some(value_span)
+            display_name = .Some(unquote_value(p.src, value_span))
+        } else if prop_name == "status" && status_property is .None {
+            status_property = .Some(prop_span)
+            let text = p.src[value_span.start..value_span.end]
+            reserved = unquote_text(text) == "reserved"
+        } else if prop_name == "bindings" && bindings_property is .None {
+            bindings_property = .Some(prop_span)
+            if !(value_kind is .Cells) {
+                fail ParseError.BindingShape { layer: name }
+            }
+            let spans = group_binding_spans(cells)
+            let .Some(spans) = spans else { fail ParseError.BindingShape { layer: name } }
+            binding_spans = spans
+        }
+    }
+}
+
+fn unquote_text(text: str) -> str {
+    let s = text.trim()
+    if s.len() >= 2 && s.byte(0) == '"' && s.byte(s.len() - 1) == '"' {
+        s[1..s.len() - 1].clone()
+    } else {
+        s.clone()
+    }
+}
+
+fn unquote_value(src: str, span: Span) -> str {
+    unquote_text(src[span.start..span.end])
+}
+
+fn consume_property(
+    mut p: Parser,
+    prop_start: u64,
+    prop_name: str,
+) -> (Span, Span, ValueKind, Vec<CellToken>) fails { ParseError } {
+    if peek(p) == ';' {
+        let end = p.pos + 1
+        p.pos += 1
+        return (
+            Span { start: prop_start, end },
+            Span { start: prop_start, end: prop_start },
+            ValueKind.None,
+            [],
+        )
+    }
+    if peek(p) != '=' { fail ParseError.Syntax { detail: "expected = or ;" } }
+    p.pos += 1
+    skip_trivia(mut p)?
+    if at_end(p) { fail ParseError.Syntax { detail: "missing property value" } }
+    let value_start = p.pos
+    let value_kind = ValueKind.Other
+    let cells = Vec.new<CellToken>()
+    if peek(p) == '<' {
+        let limit = p.src.len()
+        p.pos += 1
+        let toks = parse_cell_tokens(mut p, limit)?
+        // Check whether anything except trivia follows before ';'.
+        skip_trivia(mut p)?
+        if peek(p) == ';' {
+            let value_end = p.pos - 1
+            // include the '>' that parse_cell_tokens consumed
+            let ve = p.pos
+            // trim trailing whitespace already skipped; value ends at '>'
+            // parse_cell_tokens left pos after '>', and skip_trivia moved it.
+            // Find the '>' immediately before the skipped trivia by scanning back.
+            while ve > value_start && is_space(p.src.byte(ve - 1)) { ve -= 1 }
+            let _ = value_end
+            let end = p.pos + 1
+            p.pos += 1
+            return (
+                Span { start: prop_start, end },
+                Span { start: value_start, end: ve },
+                ValueKind.Cells,
+                toks,
+            )
+        }
+        // Multiple cell groups or other value material: consume the rest generically.
+        // We are already past the first group and skipped trivia; continue from here.
+        let (tail, semi) = consume_value_tail(mut p, p.pos)?
+        let _ = tail
+        let end = semi + 1
+        let span_end = trim_end_pos(p.src, p.pos, semi)
+        p.pos = semi + 1
+        return (Span { start: prop_start, end }, Span { start: value_start, end: span_end }, ValueKind.Other, [])
+    }
+    if peek(p) == '"' {
+        parse_quoted(mut p)?
+        skip_trivia(mut p)?
+        if peek(p) == ';' {
+            let value_end = p.pos - 1
+            let ve = p.pos
+            while ve > value_start && is_space(p.src.byte(ve - 1)) { ve -= 1 }
+            let _ = value_end
+            let end = p.pos + 1
+            p.pos += 1
+            return (
+                Span { start: prop_start, end },
+                Span { start: value_start, end: ve },
+                ValueKind.String,
+                [],
+            )
+        }
+        // String plus more tokens: generic tail.
+        let (_, semi) = consume_value_tail(mut p, p.pos)?
+        let end = semi + 1
+        let span_end = trim_end_pos(p.src, p.pos, semi)
+        p.pos = semi + 1
+        return (Span { start: prop_start, end }, Span { start: value_start, end: span_end }, ValueKind.Other, [])
+    }
+    let (tail, semi) = consume_value_tail(mut p, value_start)?
+    let _ = tail
+    let end = semi + 1
+    let span_end = trim_end_pos(p.src, value_start, semi)
+    p.pos = semi + 1
+    let _ = value_kind
+    (Span { start: prop_start, end }, Span { start: value_start, end: span_end }, ValueKind.Other, [])
+}
+
+fn trim_end_pos(src: str, start: u64, limit: u64) -> u64 {
+    let end = limit
+    while end > start && is_space(src.byte(end - 1)) { end -= 1 }
+    end
+}
+
+fn consume_value_tail(mut p: Parser, from: u64) -> (Span, u64) fails { ParseError } {
+    // Continue scanning a property value at p.pos until top-level ';'.
+    // `from` is the original value start; used for the returned span.
+    p.pos = if p.pos < from { from } else { p.pos }
+    let last_end = from
+    let angles: u64 = 0
+    let parens: u64 = 0
+    let brackets: u64 = 0
+    while p.pos < p.src.len() {
+        let b = p.src.byte(p.pos)
+        if b == '/' && p.pos + 1 < p.src.len() {
+            let next = p.src.byte(p.pos + 1)
+            if next == '/' {
+                p.pos += 2
+                while p.pos < p.src.len() && p.src.byte(p.pos) != '\n' { p.pos += 1 }
+                continue
+            }
+            if next == '*' {
+                p.pos += 2
+                let closed = false
+                while p.pos + 1 < p.src.len() {
+                    if p.src.byte(p.pos) == '*' && p.src.byte(p.pos + 1) == '/' {
+                        p.pos += 2
+                        closed = true
+                        break
+                    }
+                    p.pos += 1
+                }
+                if !closed { fail ParseError.Syntax { detail: "unterminated comment" } }
+                continue
+            }
+        }
+        if b == '"' {
+            parse_quoted(mut p)?
+            last_end = p.pos
+            continue
+        }
+        if is_space(b) {
+            p.pos += 1
+            continue
+        }
+        if b == ';' && angles == 0 && parens == 0 && brackets == 0 {
+            return (Span { start: from, end: last_end }, p.pos)
+        }
+        match b {
+            '<' => angles += 1
+            '>' => { if angles == 0 { fail ParseError.Syntax { detail: "unexpected >" } }; angles -= 1 }
+            '(' => parens += 1
+            ')' => { if parens == 0 { fail ParseError.Syntax { detail: "unexpected )" } }; parens -= 1 }
+            '[' => brackets += 1
+            ']' => { if brackets == 0 { fail ParseError.Syntax { detail: "unexpected ]" } }; brackets -= 1 }
+            '{' | '}' => fail ParseError.Syntax { detail: "unexpected brace in property" }
+            _ => {}
+        }
+        p.pos += 1
+        last_end = p.pos
+    }
+    fail ParseError.Syntax { detail: "unterminated property" }
+}
+
+fn consume_property_rest(mut p: Parser, prop_name: str) -> (Span, str) fails { ParseError } {
+    // At '=' or ';' after a name already read. Return dummy info; body validation done.
+    if peek(p) == ';' {
+        let start = p.pos
+        p.pos += 1
+        return (Span { start, end: p.pos }, prop_name.clone())
+    }
+    p.pos += 1
+    skip_trivia(mut p)?
+    let start = p.pos
+    let (_, semi) = consume_value_tail(mut p, start)?
+    p.pos = semi + 1
+    (Span { start, end: semi + 1 }, prop_name.clone())
+}
+
+fn parse_node_at(mut p: Parser) fails { ParseError } {
+    // Parse a node at top level (or nested), possibly recording the keymap node.
+    let stmt_start = p.pos
+    let name = parse_property_name(mut p)
+    if name.len() == 0 {
+        // Root "/" or a top-level statement like "/dts-v1/;".
+        if peek(p) == '/' {
+            p.pos += 1
+            name = "/"
+        } else if peek(p) == '&' {
+            p.pos += 1
+            name = parse_property_name(mut p)
+            if name.len() == 0 { fail ParseError.Syntax { detail: "empty reference node" } }
+        } else {
+            fail ParseError.Syntax { detail: "unexpected byte" }
+        }
+    }
+    skip_trivia(mut p)?
+    while peek(p) == ':' {
+        p.pos += 1
+        skip_trivia(mut p)?
+        name = parse_property_name(mut p)
+        if name.len() == 0 { fail ParseError.Syntax { detail: "missing node name" } }
+        skip_trivia(mut p)?
+    }
+    if peek(p) == '{' {
+        p.pos += 1
+        if name == "keymap" && p.keymap_layers is .None {
+            let layers = parse_keymap_body(mut p)?
+            p.keymap_layers = .Some(layers)
+        } else if name == "/" {
+            parse_top_level_body(mut p)?
+        } else {
+            parse_generic_node_body(mut p)?
+        }
+        skip_trivia(mut p)?
+        if peek(p) != ';' { fail ParseError.Syntax { detail: "expected ; after node" } }
+        p.pos += 1
+        return
+    }
+    if peek(p) == '=' || peek(p) == ';' {
+        let _ = consume_property_rest(mut p, name)?
+        return
+    }
+    // A top-level `/dts-v1/;`-style statement: consume to ';'.
+    let (_, semi) = consume_value_tail(mut p, stmt_start)?
+    p.pos = semi + 1
+}
+
+fn parse_top_level_body(mut p: Parser) fails { ParseError } {
+    loop {
+        skip_trivia(mut p)?
+        if at_end(p) { fail ParseError.Syntax { detail: "unterminated root node" } }
+        if peek(p) == '}' {
+            p.pos += 1
+            return
+        }
+        parse_node_at(mut p)?
+    }
+}
+
+fn parse_generic_node_body(mut p: Parser) fails { ParseError } {
+    loop {
+        skip_trivia(mut p)?
+        if at_end(p) { fail ParseError.Syntax { detail: "unterminated node" } }
+        if peek(p) == '}' {
+            p.pos += 1
+            return
+        }
+        let stmt_start = p.pos
+        let prop_name = parse_property_name(mut p)
+        if prop_name.len() == 0 {
+            if peek(p) == '/' {
+                p.pos += 1
+                parse_generic_after_name(mut p, move "/", stmt_start)?
+            } else {
+                fail ParseError.Syntax { detail: "unexpected byte" }
+            }
+        } else {
+            parse_generic_after_name(mut p, move prop_name, stmt_start)?
+        }
+    }
+}
+
+fn parse_generic_after_name(mut p: Parser, move name_in: str, stmt_start: u64) fails { ParseError } {
+    let _ = stmt_start
+    let name = name_in
+    skip_trivia(mut p)?
+    while peek(p) == ':' {
+        p.pos += 1
+        skip_trivia(mut p)?
+        name = parse_property_name(mut p)
+        if name.len() == 0 { fail ParseError.Syntax { detail: "missing node name" } }
+        skip_trivia(mut p)?
+    }
+    if peek(p) == '{' {
+        p.pos += 1
+        if name == "keymap" && p.keymap_layers is .None {
+            let layers = parse_keymap_body(mut p)?
+            p.keymap_layers = .Some(layers)
+        } else {
+            parse_generic_node_body(mut p)?
+        }
+        skip_trivia(mut p)?
+        if peek(p) != ';' { fail ParseError.Syntax { detail: "expected ; after node" } }
+        p.pos += 1
+    } else if peek(p) == '=' || peek(p) == ';' {
+        let _ = consume_property_rest(mut p, name)?
+    } else {
+        fail ParseError.Syntax { detail: "expected { = or ;" }
+    }
+}
+
+pub fn parse_devicetree(source: str) -> ParsedDoc fails { ParseError } {
+    let p = Parser {
+        src: source.clone()
+        pos: 0u64
+        directives: []
+        keymap_layers: .None
+    }
+    // Top-level items (root nodes, include directives, `/dts-v1/;`, etc.).
+    loop {
+        skip_trivia(mut p)?
+        if at_end(p) { break }
+        if peek(p) == '}' {
+            fail ParseError.Syntax { detail: "unexpected }" }
+        }
+        parse_node_at(mut p)?
+    }
+    let .Some(layers) = p.keymap_layers else { fail ParseError.NoKeymap }
+    ParsedDoc { layers, directives: p.directives }
+}

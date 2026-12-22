@@ -1,0 +1,14 @@
+namespace keyloom
+
+pub fn main() -> u8 {
+    0u8
+}
+
+pub fn probe_bundled() -> u64 {
+    bundled_stock().len()
+}
+
+test "bundled pieces load" {
+    assert bundled_stock().len() == 5155
+    assert bundled_info().len() == 5673
+}
