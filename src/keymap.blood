@@ -771,3 +771,31 @@ fn bytes_eq(a: [u8], b: [u8]) -> bool {
     }
     true
 }
+
+pub fn KeymapFile.clone_file(f: KeymapFile) -> KeymapFile {
+    let layers = Vec.new<Layer>()
+    for layer in f.layers {
+        let spans = Vec.new<Span>()
+        for span in layer.spans { spans.push(span) }
+        let name = layer.name.clone()
+        let display_name: Option<str> = match layer.display_name {
+            .Some(n) => .Some(n.clone())
+            .None => .None
+        }
+        layers.push(Layer {
+            name
+            display_name
+            reserved: layer.reserved
+            spans
+            node: layer.node
+            display_value: layer.display_value
+            status_property: layer.status_property
+            bindings_property: layer.bindings_property
+        })
+    }
+    let directives = Vec.new<Directive>()
+    for d in f.directives {
+        directives.push(Directive { kind: d.kind, text: d.text.clone() })
+    }
+    KeymapFile { source: f.source.clone(), layers, directives }
+}

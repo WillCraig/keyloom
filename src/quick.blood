@@ -1,0 +1,231 @@
+namespace keyloom
+
+@derive(Copy, Eq)
+pub enum LetterLayout {
+    Qwerty
+    Dvorak
+    Colemak
+}
+
+pub struct QuickEdit {
+    pub index: u64
+    pub from: str
+    pub to: str
+}
+
+pub fn QuickEdit.label(e: QuickEdit) -> str {
+    if e.from == e.to {
+        "${e.from} unchanged"
+    } else {
+        "${e.from} -> ${e.to}"
+    }
+}
+
+pub struct QuickPreview {
+    pub changes: Vec<QuickEdit>
+    pub unchanged: Vec<QuickEdit>
+}
+
+pub fn QuickPreview.new() -> QuickPreview {
+    QuickPreview { changes: [], unchanged: [] }
+}
+
+const COLEMAK: [u8; 26] = [
+    'A', 'B', 'C', 'S', 'F', 'T', 'D', 'H', 'U', 'N', 'E', 'I', 'M',
+    'K', 'Y', ';', 'Q', 'P', 'R', 'G', 'L', 'V', 'W', 'X', 'J', 'Z',
+]
+const DVORAK: [u8; 26] = [
+    'A', 'X', 'J', 'E', '.', 'U', 'I', 'D', 'C', 'H', 'T', 'N', 'M',
+    'B', 'R', 'L', '\'', 'P', 'O', 'Y', 'G', 'K', ',', 'Q', 'F', ';',
+]
+
+pub fn letter_preview(
+    file: KeymapFile,
+    layout: PhysicalLayout,
+    layer: u64,
+    letters: LetterLayout,
+) -> QuickPreview fails { EditError } {
+    if layer >= file.layers.len() { fail EditError.OutOfRange }
+    let preview = QuickPreview.new()
+    let keys = layout.keys
+    let index: u64 = 0
+    while index < keys.len() {
+        let legend = keys[index].legend
+        if legend_letter(legend) is .Some(letter) {
+            if file.binding(layer, index) is .Some(current) {
+                let edit = QuickEdit { index, from: current.clone(), to: current.clone() }
+                let kp = "&kp ${std.text.from_scalar(letter.to_u32())}"
+                if current.trim() == kp {
+                    let to = binding_for(mapped(letters, letter))
+                    if to != current.trim() {
+                        preview.changes.push(QuickEdit { index, from: current.clone(), to })
+                        index += 1
+                        continue
+                    }
+                }
+                preview.unchanged.push(edit)
+            }
+        }
+        index += 1
+    }
+    preview
+}
+
+pub fn alt_gui_preview(file: KeymapFile, layer: u64) -> QuickPreview fails { EditError } {
+    let bindings = layer_bindings(file, layer)?
+    let preview = QuickPreview.new()
+    for (index, current) in bindings {
+        if alt_gui_swap(current.trim()) is .Some(to) {
+            preview.changes.push(QuickEdit { index, from: current.clone(), to })
+        }
+    }
+    preview
+}
+
+pub fn function_row_available(file: KeymapFile) -> bool {
+    match fn_keys(file) {
+        .Some(_) => true
+        .None => false
+    }
+}
+
+pub fn function_preview(file: KeymapFile, layer: u64) -> QuickPreview fails { EditError } {
+    if layer >= file.layers.len() { fail EditError.OutOfRange }
+    let preview = QuickPreview.new()
+    let keys = match fn_keys(file) {
+        .Some(keys) => keys
+        .None => return preview
+    }
+    for (index, text) in move keys {
+        if file.binding(layer, index) is .Some(current) {
+            if is_layer_switch(current) {
+                preview.unchanged.push(QuickEdit { index, from: current.clone(), to: current.clone() })
+            } else if current.trim() != text {
+                preview.changes.push(QuickEdit { index, from: current.clone(), to: text })
+            }
+        }
+    }
+    preview
+}
+
+pub fn transparent_preview(file: KeymapFile, layer: u64) -> QuickPreview fails { EditError } {
+    let bindings = layer_bindings(file, layer)?
+    let preview = QuickPreview.new()
+    for (index, current) in bindings {
+        if current.trim() == "&trans" {
+            preview.unchanged.push(QuickEdit { index, from: current.clone(), to: current.clone() })
+        } else {
+            preview.changes.push(QuickEdit { index, from: current.clone(), to: "&trans" })
+        }
+    }
+    preview
+}
+
+pub fn KeymapFile.apply_quick(
+    mut f: KeymapFile,
+    layer: u64,
+    preview: QuickPreview,
+) -> () fails { EditError } {
+    for edit in preview.changes {
+        if f.binding(layer, edit.index) != .Some(edit.from.clone()) {
+            fail EditError.Unstable
+        }
+    }
+    let edits = Vec.new<BindingEdit>()
+    for edit in preview.changes {
+        if edit.from != edit.to {
+            edits.push(BindingEdit { index: edit.index, text: edit.to.clone() })
+        }
+    }
+    f.replace_bindings(layer, edits)?
+}
+
+fn layer_bindings(file: KeymapFile, layer: u64) -> Vec<(u64, str)> fails { EditError } {
+    if layer >= file.layers.len() { fail EditError.OutOfRange }
+    let out = Vec.new<(u64, str)>()
+    let count = file.layers[layer].spans.len()
+    let i: u64 = 0
+    while i < count {
+        if file.binding(layer, i) is .Some(text) {
+            out.push((i, text))
+        }
+        i += 1
+    }
+    out
+}
+
+fn legend_letter(legend: str) -> Option<u8> {
+    let trimmed = legend.trim()
+    if trimmed.len() != 1 { return .None }
+    let b = trimmed.byte(0)
+    let upper = std.text.ascii_upper(b)
+    if upper < 'A' || upper > 'Z' { return .None }
+    .Some(upper)
+}
+
+fn mapped(layout: LetterLayout, letter: u8) -> u8 {
+    if letter < 'A' || letter > 'Z' { return letter }
+    let index = letter - 'A'
+    match layout {
+        .Qwerty => letter
+        .Colemak => if index < 26u8 { COLEMAK[index.to_u64()] } else { letter }
+        .Dvorak => if index < 26u8 { DVORAK[index.to_u64()] } else { letter }
+    }
+}
+
+fn binding_for(symbol: u8) -> str {
+    match symbol {
+        ';' => "&kp SEMI"
+        ',' => "&kp COMMA"
+        '.' => "&kp DOT"
+        '\'' => "&kp SQT"
+        '/' => "&kp FSLH"
+        _ => "&kp ${std.text.from_scalar(symbol.to_u32())}"
+    }
+}
+
+fn alt_gui_swap(binding: str) -> Option<str> {
+    match binding {
+        "&kp LALT" => .Some("&kp LGUI")
+        "&kp LGUI" => .Some("&kp LALT")
+        "&kp RALT" => .Some("&kp RGUI")
+        "&kp RGUI" => .Some("&kp RALT")
+        _ => .None
+    }
+}
+
+fn is_layer_switch(binding: str) -> bool {
+    let parts = split_whitespace(binding)
+    if parts.len() == 0 { return false }
+    parts[0] == "&tog" || parts[0] == "&mo"
+}
+
+fn fn_keys(file: KeymapFile) -> Option<Vec<(u64, str)>> {
+    let layer_index: Option<u64> = .None
+    let li: u64 = 0
+    while li < file.layers.len() {
+        if file.layers[li].name == "fn" { layer_index = .Some(li) }
+        li += 1
+    }
+    let layer = match layer_index {
+        .Some(i) => i
+        .None => return .None
+    }
+    let found = Vec.new<(u64, str)>()
+    let number: u64 = 1
+    while number <= 12 {
+        let text = "&kp F${number}"
+        let matches = Vec.new<u64>()
+        let k: u64 = 0
+        while k < file.layers[layer].spans.len() {
+            if file.binding(layer, k) is .Some(binding) {
+                if binding.trim() == text { matches.push(k) }
+            }
+            k += 1
+        }
+        if matches.len() != 1 { return .None }
+        found.push((matches[0], text))
+        number += 1
+    }
+    .Some(found)
+}
