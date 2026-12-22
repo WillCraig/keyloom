@@ -1,0 +1,231 @@
+namespace keyloom
+
+pub fn plain_token(text: str) -> bool {
+    if text.len() == 0 { return false }
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9') || b == '_'
+        if !ok { return false }
+        i += 1
+    }
+    true
+}
+
+fn all_digits(text: str) -> bool {
+    if text.len() == 0 { return false }
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if !(b >= '0' && b <= '9') { return false }
+        i += 1
+    }
+    true
+}
+
+pub fn key_label(binding: str) -> str {
+    let cleaned = with_comments_removed(binding)
+    let parts = split_whitespace(cleaned)
+    if parts.len() == 0 { return "" }
+    let head = parts[0]
+    let rest = Vec.new<str>()
+    let i: u64 = 1
+    while i < parts.len() {
+        rest.push(parts[i].clone())
+        i += 1
+    }
+    match head {
+        "&trans" => "·"
+        "&none" => ""
+        "&bootloader" | "&sys_reset" => "Reset"
+        "&studio_unlock" => "Studio"
+        "&caps_word" => "Caps"
+        "&macro_ver" => "Ver"
+        "&stp" => if rest.len() == 1 && rest[0] == "STP_BAT" { "Bat" } else { "stp" }
+        "&kp" => if rest.len() >= 1 {
+            match wrapped_label(rest[0]) {
+                .Some(label) => label
+                .None => keycode_label(rest[0])
+            }
+        } else {
+            "Key"
+        }
+        "&sk" => if rest.len() == 1 && modifier_for_keycode(rest[0]) is .Some(_) {
+            "Sk ${keycode_label(rest[0])}"
+        } else {
+            "sk"
+        }
+        "&mt" => if rest.len() == 2 && modifier_for_keycode(rest[0]) is .Some(_) && plain_token(rest[1]) {
+            "Mt ${keycode_label(rest[0])} ${keycode_label(rest[1])}"
+        } else {
+            "mt"
+        }
+        "&mo" => "Mo ${if rest.len() > 0 { rest[0].clone() } else { "".clone() }}"
+        "&tog" => "Tog ${if rest.len() > 0 { rest[0].clone() } else { "".clone() }}"
+        "&to" => "To ${if rest.len() > 0 { rest[0].clone() } else { "".clone() }}"
+        "&lt" => if rest.len() == 2 {
+            "Lt ${rest[0]} ${keycode_label(rest[1])}"
+        } else {
+            "Lt"
+        }
+        "&bt" => bt_label(rest)
+        "&bl" => "Light"
+        "&rgb_ug" => "RGB"
+        "&msc" | "&mmv" | "&mkp" => mouse_label(rest)
+        _ => {
+            if head.len() > 0 && head.byte(0) == '&' {
+                head[1..].clone()
+            } else {
+                head.clone()
+            }
+        }
+    }
+}
+
+fn bt_label(rest: Vec<str>) -> str {
+    if rest.len() == 2 && rest[0] == "BT_SEL" {
+        "BT ${rest[1]}"
+    } else if rest.len() == 1 && rest[0] == "BT_CLR" {
+        "BT clr"
+    } else {
+        "BT"
+    }
+}
+
+fn mouse_label(rest: Vec<str>) -> str {
+    if rest.len() == 0 { return "Mouse" }
+    let arg = rest[0]
+    if arg.starts_with("MOVE_X(") && arg.ends_with(")") && arg.len() >= 8 {
+        return "X${arg[7..arg.len() - 1]}"
+    }
+    if arg.starts_with("MOVE_Y(") && arg.ends_with(")") && arg.len() >= 8 {
+        return "Y${arg[7..arg.len() - 1]}"
+    }
+    match arg {
+        "MOVE_UP" => "M↑"
+        "MOVE_DOWN" => "M↓"
+        "MOVE_LEFT" => "M←"
+        "MOVE_RIGHT" => "M→"
+        "LCLK" => "Lmb"
+        "RCLK" => "Rmb"
+        "MCLK" => "Mmb"
+        "MB4" => "Mb4"
+        "MB5" => "Mb5"
+        _ => arg.clone()
+    }
+}
+
+pub fn keycode_label(code: str) -> str {
+    match named_keycode(code) {
+        .Some(label) => label
+        .None => {
+            if code.len() >= 2 && code.byte(0) == 'N' && all_digits(code[1..]) {
+                code[1..].clone()
+            } else if code.len() >= 2 && code.byte(0) == 'F' && all_digits(code[1..]) {
+                code.clone()
+            } else {
+                code.clone()
+            }
+        }
+    }
+}
+
+fn named_keycode(code: str) -> Option<str> {
+    let label = match code {
+        "EQUAL" => "="
+        "MINUS" => "-"
+        "TAB" => "Tab"
+        "ESC" => "Esc"
+        "BSPC" | "BACKSPACE" => "Bksp"
+        "DEL" | "DELETE" => "Del"
+        "ENTER" | "RET" => "Enter"
+        "SPACE" => "Space"
+        "LSHFT" | "RSHFT" => "Shift"
+        "LCTRL" | "RCTRL" => "Ctrl"
+        "LALT" | "RALT" => "Alt"
+        "LGUI" | "RGUI" => "Gui"
+        "GRAVE" => "`"
+        "CAPS" => "Caps"
+        "LEFT" => "Left"
+        "RIGHT" => "Right"
+        "UP" => "Up"
+        "DOWN" => "Down"
+        "HOME" => "Home"
+        "END" => "End"
+        "PG_UP" => "PgUp"
+        "PG_DN" => "PgDn"
+        "LBKT" => "["
+        "RBKT" => "]"
+        "BSLH" => "\\"
+        "SEMI" => ";"
+        "SQT" => "'"
+        "COMMA" => ","
+        "DOT" => "."
+        "FSLH" => "/"
+        "INS" => "Ins"
+        "COLON" => ":"
+        "KP_NUM" => "Num"
+        "KP_EQUAL" => "K="
+        "KP_DIVIDE" => "K/"
+        "KP_MULTIPLY" => "K*"
+        "KP_MINUS" => "K-"
+        "KP_PLUS" => "K+"
+        "KP_ENTER" => "KEnt"
+        "KP_DOT" => "K."
+        _ => return .None
+    }
+    .Some(label)
+}
+
+fn find_open_paren(text: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '(' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+pub struct ModifierUnwrap {
+    pub modifiers: Vec<Modifier>
+    pub base: str
+}
+
+pub fn unwrap_modifiers(code: str) -> Option<ModifierUnwrap> {
+    if plain_token(code) { return .None }
+    let modifiers = Vec.new<Modifier>()
+    let current = code.clone()
+    if current.len() == 0 || !current.ends_with(")") { return .None }
+    loop {
+        if plain_token(current) {
+            if modifiers.len() == 0 { return .None }
+            return .Some(ModifierUnwrap { modifiers, base: current })
+        }
+        let open = match find_open_paren(current) {
+            .Some(i) => i
+            .None => return .None
+        }
+        if current.byte(current.len() - 1) != ')' { return .None }
+        let name = current[..open].clone()
+        let modifier = match modifier_for_wrap(name) {
+            .Some(m) => m
+            .None => return .None
+        }
+        modifiers.push(modifier)
+        current = current[open + 1..current.len() - 1].clone()
+        if current.len() == 0 { return .None }
+    }
+}
+
+fn wrapped_label(code: str) -> Option<str> {
+    let unwrapped = unwrap_modifiers(code)?
+    let label = ""
+    for modifier in unwrapped.modifiers {
+        if label.len() > 0 { label.push("+") }
+        label.push(keycode_label(modifier.keycode))
+    }
+    label.push(" ")
+    label.push(keycode_label(unwrapped.base))
+    .Some(label)
+}

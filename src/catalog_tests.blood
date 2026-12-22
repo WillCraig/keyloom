@@ -1,0 +1,170 @@
+namespace keyloom
+
+priv fn title_of(opt: Option<KeyAction>) -> str fails { std.NotFound } {
+    match opt {
+        .Some(a) => a.title.clone()
+        .None => fail std.NotFound {}
+    }
+}
+
+test "every catalog binding passes binding validation" {
+    let source = "\n/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            display-name = \"Base\";\n            bindings = <&kp A>;\n        };\n    };\n};\n"
+    let file = KeymapFile.parse(source)?
+    for action in catalog_actions() {
+        file.replace_binding(0, 0, action.binding)?
+    }
+}
+
+test "catalog search finds plain names and printed legends" {
+    let empty = search_actions("  ")
+    assert empty.len() <= 8 && empty.len() >= 6
+    assert empty[0].binding == "&kp BSPC"
+    let has_trans = false
+    for action in empty {
+        if action.binding == "&trans" { has_trans = true }
+    }
+    assert has_trans
+    assert search_actions("equals")[0].binding == "&kp EQUAL"
+    assert search_actions("=")[0].binding == "&kp EQUAL"
+    assert search_actions("bksp")[0].binding == "&kp BSPC"
+    assert search_actions("backspace")[0].binding == "&kp BSPC"
+    assert search_actions("q")[0].binding == "&kp Q"
+    assert search_actions("Q")[0].title == "Q"
+    assert search_actions("hold layer 2")[0].binding == "&mo 2"
+    assert search_actions("hold layer 9").len() == 0
+    assert search_actions("a").len() <= 8 && search_actions("a").len() > 0
+    assert search_actions("bluetooth").len() <= 8
+    assert search_actions("scroll").len() <= 8
+    assert search_actions("keypad").len() <= 8
+    assert search_actions("battery").len() <= 8
+}
+
+test "adv360 bindings have plain names and the same short labels" {
+    let names = [
+        ["&bt BT_SEL 1", "Bluetooth profile 2", "BT 1"],
+        ["&bt BT_SEL 2", "Bluetooth profile 3", "BT 2"],
+        ["&bt BT_SEL 3", "Bluetooth profile 4", "BT 3"],
+        ["&bt BT_SEL 4", "Bluetooth profile 5", "BT 4"],
+        ["&stp STP_BAT", "Battery", "Bat"],
+        ["&mkp MB4", "Mouse button 4", "Mb4"],
+        ["&mkp MB5", "Mouse button 5", "Mb5"],
+        ["&msc MOVE_X(-64)", "Scroll left", "X-64"],
+        ["&msc MOVE_X(64)", "Scroll right", "X64"],
+        ["&msc MOVE_Y(64)", "Scroll up", "Y64"],
+        ["&msc MOVE_Y(-64)", "Scroll down", "Y-64"],
+        ["&kp KP_NUM", "Keypad num", "Num"],
+        ["&kp KP_EQUAL", "Keypad equals", "K="],
+        ["&kp KP_DIVIDE", "Keypad divide", "K/"],
+        ["&kp KP_MULTIPLY", "Keypad multiply", "K*"],
+        ["&kp KP_MINUS", "Keypad minus", "K-"],
+        ["&kp KP_PLUS", "Keypad plus", "K+"],
+        ["&kp KP_ENTER", "Keypad enter", "KEnt"],
+        ["&kp KP_DOT", "Keypad dot", "K."],
+        ["&macro_ver", "Version macro", "Ver"],
+        ["&sys_reset", "System reset", "Reset"],
+    ]
+    for row in names {
+        let action = action_for_binding(row[0]) ?? fail std.NotFound {}
+        assert action.title == row[1]
+        assert action.legend == row[2]
+        assert key_label(row[0]) == row[2]
+    }
+}
+
+test "catalog ranks exact titles and lists bluetooth and scroll in order" {
+    assert title_of(action_for_binding("&kp /*c*/ Q"))? == "Q"
+    assert title_of(action_for_binding("&mo /*c*/ 2"))? == "Hold layer 2"
+    assert key_label("&kp /*c*/ Q") == "Q"
+    assert search_actions("battery")[0].binding == "&stp STP_BAT"
+    assert search_actions("battery")[0].title == "Battery"
+    assert search_actions("keypad plus")[0].binding == "&kp KP_PLUS"
+    assert search_actions("scroll left")[0].binding == "&msc MOVE_X(-64)"
+    assert search_actions("system reset")[0].binding == "&sys_reset"
+    assert search_actions("=")[0].binding == "&kp EQUAL"
+
+    let bt = search_actions("bluetooth")
+    let expected_bt = [
+        "Bluetooth profile 1", "Bluetooth profile 2", "Bluetooth profile 3",
+        "Bluetooth profile 4", "Bluetooth profile 5", "Clear Bluetooth",
+    ]
+    assert bt.len() == expected_bt.len()
+    let i: u64 = 0
+    while i < expected_bt.len() {
+        assert bt[i].title == expected_bt[i]
+        i += 1
+    }
+    let scroll = search_actions("scroll")
+    let expected_scroll = [
+        "&msc MOVE_Y(-64)", "&msc MOVE_X(-64)", "&msc MOVE_X(64)", "&msc MOVE_Y(64)",
+    ]
+    assert scroll.len() == expected_scroll.len()
+    i = 0
+    while i < expected_scroll.len() {
+        assert scroll[i].binding == expected_scroll[i]
+        i += 1
+    }
+    assert action_for_binding("&msc MOVE_X(-32)") is .None
+    assert action_for_binding("&msc MOVE_Y(10)") is .None
+    assert action_for_binding("&mmv MOVE_X(-64)") is .None
+    assert key_label("&msc MOVE_X(-32)") == "X-32"
+    assert title_of(action_for_binding("&bootloader"))? == "Bootloader"
+    assert key_label("&bootloader") == "Reset"
+    assert title_of(action_for_binding("&sys_reset"))? == "System reset"
+}
+
+test "synthesized descriptions name modifier bindings and skip malformed forms" {
+    let sticky = [
+        ["&sk LSHFT", "Sticky left shift", "Sk Shift", "Press once for Left Shift instead of holding it; it applies to the next key."],
+        ["&sk LCTRL", "Sticky left control", "Sk Ctrl", "Press once for Left Control instead of holding it; it applies to the next key."],
+        ["&sk LALT", "Sticky left alt", "Sk Alt", "Press once for Left Alt instead of holding it; it applies to the next key."],
+        ["&sk LGUI", "Sticky left gui", "Sk Gui", "Press once for Left Gui instead of holding it; it applies to the next key."],
+        ["&sk RSHFT", "Sticky right shift", "Sk Shift", "Press once for Right Shift instead of holding it; it applies to the next key."],
+        ["&sk RCTRL", "Sticky right control", "Sk Ctrl", "Press once for Right Control instead of holding it; it applies to the next key."],
+        ["&sk RALT", "Sticky right alt", "Sk Alt", "Press once for Right Alt instead of holding it; it applies to the next key."],
+        ["&sk RGUI", "Sticky right gui", "Sk Gui", "Press once for Right Gui instead of holding it; it applies to the next key."],
+    ]
+    for row in sticky {
+        let action = describe_binding(row[0]) ?? fail std.NotFound {}
+        assert action.title == row[1]
+        assert action.legend == row[2]
+        assert action.detail == row[3]
+        assert key_label(row[0]) == row[2]
+        assert action_for_binding(row[0]) is .None
+    }
+    let hold_tap = [
+        ["&mt LSHFT Q", "Hold left shift, tap Q", "Mt Shift Q", "Hold for Left Shift; tap for Q."],
+        ["&mt LSHFT N1", "Hold left shift, tap 1", "Mt Shift 1", "Hold for Left Shift; tap for 1."],
+        ["&mt LSHFT F1", "Hold left shift, tap F1", "Mt Shift F1", "Hold for Left Shift; tap for F1."],
+        ["&mt LSHFT ENTER", "Hold left shift, tap Enter", "Mt Shift Enter", "Hold for Left Shift; tap for Enter."],
+        ["&mt LSHFT FOO", "Hold left shift, tap FOO", "Mt Shift FOO", "Hold for Left Shift; tap for FOO."],
+    ]
+    for row in hold_tap {
+        let action = describe_binding(row[0]) ?? fail std.NotFound {}
+        assert action.title == row[1]
+        assert action.legend == row[2]
+        assert action.detail == row[3]
+        assert key_label(row[0]) == row[2]
+        assert action_for_binding(row[0]) is .None
+    }
+    let lt = describe_binding("&lt 2 TAB") ?? fail std.NotFound {}
+    assert lt.title == "Hold layer 2, tap Tab"
+    assert lt.detail == "Hold for layer 2; tap for Tab."
+    assert lt.legend == "Lt 2 Tab"
+    assert action_for_binding("&lt 2 TAB") is .None
+    assert title_of(describe_binding("&lt 9 TAB"))? == "Hold layer 9, tap Tab"
+
+    let tap = describe_binding("&kp LS(Q)") ?? fail std.NotFound {}
+    assert tap.title == "Left shift+Q"
+    assert tap.detail == "Sends Q with Left Shift held."
+    assert tap.legend == "Shift Q"
+    assert action_for_binding("&kp LS(Q)") is .None
+    let nested = describe_binding("&kp LS(LC(Q))") ?? fail std.NotFound {}
+    assert nested.title == "Left shift+left control+Q"
+    assert nested.detail == "Sends Q with Left Shift, Left Control held."
+    assert nested.legend == "Shift+Ctrl Q"
+    assert title_of(describe_binding("&kp Q"))? == "Q"
+
+    for bad in ["&sk", "&sk FOO", "&mt", "&mt LSHFT", "&mt FOO Q", "&lt", "&lt 2", "&lt X TAB", "&kp LS()", "&kp XX(Q)", "&nope"] {
+        assert describe_binding(bad) is .None
+    }
+}
