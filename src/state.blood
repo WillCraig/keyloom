@@ -1,0 +1,943 @@
+namespace keyloom
+
+pub const UNIT: f32 = 50.0
+pub const GAP: f32 = 5.0
+pub const PAD: f32 = 24.0
+pub const HINT: str = "Type a plain name. Save changes only the selected key."
+pub const DISK_UNCHANGED: str = "The file on disk is unchanged."
+pub const BUNDLED_STOCK_SOURCE: str = "the bundled V3.0 stock keymap (fixtures/adv360/stock.keymap in the repo, not the firmware on the keyboard)"
+pub const BUNDLED_LAYOUT: str = "The bundled Advantage360 layout is in use."
+pub const REPLACE_ROW_CAP: u64 = 40u64
+pub const ZOOM_MIN: f32 = 0.5
+pub const ZOOM_MAX: f32 = 2.5
+pub const ZOOM_STEP: f32 = 1.25
+
+@derive(Copy, Eq)
+pub enum Screen {
+    Welcome
+    Editor
+}
+
+pub struct WelcomeState {
+    pub path: str
+    pub status: str
+}
+
+pub struct Pick {
+    pub binding: str
+    pub title: str
+    pub detail: str
+}
+
+pub struct PendingReplace {
+    pub preview: ReplacePreview
+    pub source: str
+}
+
+pub struct EditorState {
+    pub path: str
+    pub keymap: KeymapFile
+    pub history: EditHistory
+    pub layout: PhysicalLayout
+    pub layer: u64
+    pub selected: Option<u64>
+    pub preview: Option<QuickPreview>
+    pub replacement: Option<PendingReplace>
+    pub mods: ModifierSet
+    pub binding: str
+    pub layer_name: str
+    pub search: str
+    pub replace_path: str
+    pub status: str
+    pub show_guide: bool
+    pub close_prompt: bool
+    pub disk: str
+    pub bundled: bool
+    pub scale: f32
+}
+
+pub struct Keyloom {
+    pub screen: Screen
+    pub welcome: WelcomeState
+    pub editor: EditorState
+}
+
+pub fn guide_steps() -> [str; 4] {
+    ["Open a keymap.", "Click a key.", "Type a plain name such as equals, then press Enter.", "Save."]
+}
+
+fn initial_layer_name(keymap: KeymapFile) -> str {
+    if keymap.layers.len() == 0 { return "" }
+    match keymap.layers[0].display_name {
+        .Some(name) => name.clone()
+        .None => ""
+    }
+}
+
+pub fn EditorState.from_source(path: str, source: str) -> EditorState fails { ParseError, LayoutError } {
+    let keymap = KeymapFile.parse(source)?
+    let layout = PhysicalLayout.parse(bundled_info())?
+    let disk = keymap.source.clone()
+    let initial_name = initial_layer_name(keymap)
+    let mut_state = EditorState {
+        path: path.clone()
+        keymap
+        history: EditHistory.new()
+        layout
+        layer: 0u64
+        selected: .None
+        preview: .None
+        replacement: .None
+        mods: ModifierSet.new()
+        binding: ""
+        layer_name: initial_name
+        search: ""
+        replace_path: ""
+        status: ""
+        show_guide: true
+        close_prompt: false
+        disk
+        bundled: true
+        scale: 1.0
+    }
+    mut_state.status = EditorState.opening_status(mut_state)
+    mut_state
+}
+
+pub fn EditorState.open(path: str) -> Result<EditorState, str> needs { std.sys.Fs } {
+    let keymap_text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .Err("could not read ${path}")
+        std.Malformed { .. } => return .Err("keymap is not UTF-8")
+    }
+    let keymap = KeymapFile.parse(keymap_text) catch { e => return .Err(e.message()) }
+    let (layout, bundled) = match load_layout(path) {
+        .Ok(pair) => pair
+        .Err(message) => return .Err(message)
+    }
+    let disk = keymap.source.clone()
+    let initial_name = initial_layer_name(keymap)
+    let state = EditorState {
+        path: path.clone()
+        keymap
+        history: EditHistory.new()
+        layout
+        layer: 0u64
+        selected: .None
+        preview: .None
+        replacement: .None
+        mods: ModifierSet.new()
+        binding: ""
+        layer_name: initial_name
+        search: ""
+        replace_path: ""
+        status: ""
+        show_guide: !guide_is_dismissed(path)
+        close_prompt: false
+        disk
+        bundled
+        scale: 1.0
+    }
+    let opened = state
+    opened.status = EditorState.opening_status(opened)
+    .Ok(opened)
+}
+
+pub fn Keyloom.dummy_editor() -> EditorState {
+    let source = bundled_stock()
+    let layout = PhysicalLayout.parse(bundled_info()) catch { _ => PhysicalLayout { keys: [] } }
+    let keymap = KeymapFile.parse(source) catch { _ => KeymapFile { source: "", layers: [], directives: [] } }
+    EditorState {
+        path: "fixtures/adv360/stock.keymap"
+        keymap
+        history: EditHistory.new()
+        layout
+        layer: 0u64
+        selected: .None
+        preview: .None
+        replacement: .None
+        mods: ModifierSet.new()
+        binding: ""
+        layer_name: ""
+        search: ""
+        replace_path: ""
+        status: ""
+        show_guide: false
+        close_prompt: false
+        disk: source.clone()
+        bundled: true
+        scale: 1.0
+    }
+}
+
+pub fn Keyloom.welcome() -> Keyloom {
+    Keyloom {
+        screen: .Welcome
+        welcome: WelcomeState { path: "", status: "Open a keymap." }
+        editor: Keyloom.dummy_editor()
+    }
+}
+
+pub fn Keyloom.editor_state(move editor: EditorState) -> Keyloom {
+    Keyloom {
+        screen: .Editor
+        welcome: WelcomeState { path: "", status: "Open a keymap." }
+        editor
+    }
+}
+
+pub fn Keyloom.welcome_open_typed(mut k: Keyloom) -> Option<str> needs { std.sys.Fs } {
+    let text = k.welcome.path.trim()
+    if text.len() == 0 {
+        k.welcome.status = "Type a keymap path."
+        return .None
+    }
+    match prepare_open(text) {
+        .Ok(_) => {}
+        .Err(message) => {
+            k.welcome.status = message
+            return .None
+        }
+    }
+    match EditorState.open(text) {
+        .Ok(editor) => {
+            k.welcome.path = ""
+            k.editor = editor
+            k.screen = .Editor
+            .Some("board")
+        }
+        .Err(message) => {
+            k.welcome.status = message
+            .None
+        }
+    }
+}
+
+pub fn EditorState.key_place(e: EditorState, index: u64) -> str {
+    let name = if e.layer < e.keymap.layers.len() {
+        match e.keymap.layers[e.layer].display_name {
+            .Some(d) => d.clone()
+            .None => e.keymap.layers[e.layer].name.clone()
+        }
+    } else {
+        "This layer".clone()
+    }
+    "${name} key ${index}"
+}
+
+pub fn EditorState.layout_mismatch(e: EditorState) -> str {
+    layout_mismatch_for(e.keymap, e.layout.len())
+}
+
+pub fn EditorState.opening_status(e: EditorState) -> str {
+    let mismatch: Option<str> = if e.keymap.matches_layout_len(e.layout.len()) {
+        .None
+    } else {
+        .Some(layout_mismatch_for(e.keymap, e.layout.len()))
+    }
+    match (e.bundled, mismatch) {
+        (false, .None) => "Open".clone()
+        (false, .Some(m)) => m
+        (true, .None) => BUNDLED_LAYOUT.clone()
+        (true, .Some(m)) => "${BUNDLED_LAYOUT} ${m}"
+    }
+}
+
+pub fn EditorState.report(e: EditorState, message: str) -> str {
+    if e.keymap.source == e.disk {
+        message.clone()
+    } else {
+        "${message}. ${DISK_UNCHANGED}"
+    }
+}
+
+pub fn EditorState.commit_field(mut e: EditorState) -> bool {
+    let index = match e.selected {
+        .Some(i) => i
+        .None => return true
+    }
+    let text = e.binding.clone()
+    let before = e.keymap.source.clone()
+    let edit_error: Option<EditError> = try {
+        e.keymap.replace_binding(e.layer, index, text)?
+        Option<EditError>.None
+    } catch {
+        err => Option<EditError>.Some(err)
+    }
+    if edit_error is .Some(err) {
+        match err {
+            .OutOfRange => return true
+            .Rejected { .. } | .Unstable | .Unavailable => {
+                let place = EditorState.key_place(e, index)
+                e.status = EditorState.report(e, "${place}: ${err.message()}. The file was not written.")
+                return false
+            }
+        }
+    }
+    e.history.record(before, e.keymap.source)
+    if e.keymap.source != before {
+        e.status = EditorState.report(e, "Edited")
+    }
+    true
+}
+
+pub fn EditorState.select_key(mut e: EditorState, index: u64) -> Option<str> {
+    EditorState.choose_key(mut e, index, true)
+}
+
+pub fn EditorState.choose_key(mut e: EditorState, index: u64, focus_field: bool) -> Option<str> {
+    let text = match e.keymap.binding(e.layer, index) {
+        .Some(t) => t
+        .None => {
+            e.status = EditorState.report(e, "No binding on this layer")
+            return .None
+        }
+    }
+    if !EditorState.commit_field(mut e) {
+        return .Some("binding")
+    }
+    e.selected = .Some(index)
+    e.mods = ModifierSet.new()
+    e.binding = text
+    if focus_field { .Some("binding") } else { .Some("board") }
+}
+
+pub fn EditorState.binding_indexes(e: EditorState) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let i: u64 = 0
+    while i < e.layout.len() {
+        if e.keymap.binding(e.layer, i) is .Some(_) { out.push(i) }
+        i += 1
+    }
+    out
+}
+
+pub fn neighbor(indexes: Vec<u64>, selected: Option<u64>, forward: bool) -> Option<u64> {
+    if indexes.len() == 0 { return .None }
+    let position: Option<u64> = match selected {
+        .Some(current) => {
+            let found: Option<u64> = .None
+            let i: u64 = 0
+            while i < indexes.len() {
+                if indexes[i] == current { found = .Some(i) }
+                i += 1
+            }
+            found
+        }
+        .None => Option.None
+    }
+    match position {
+        .None => {
+            if forward { .Some(indexes[0]) } else { .Some(indexes[indexes.len() - 1]) }
+        }
+        .Some(pos) => {
+            if forward {
+                if pos + 1 < indexes.len() { .Some(indexes[pos + 1]) } else { .Some(indexes[pos]) }
+            } else if pos == 0 {
+                .Some(indexes[0])
+            } else {
+                .Some(indexes[pos - 1])
+            }
+        }
+    }
+}
+
+pub fn EditorState.move_selection(mut e: EditorState, forward: bool) -> Option<str> {
+    let indexes = EditorState.binding_indexes(e)
+    match neighbor(indexes, e.selected, forward) {
+        .None => {
+            e.selected = .None
+            e.status = EditorState.report(e, "No binding on this layer")
+            .None
+        }
+        .Some(target) => EditorState.choose_key(mut e, target, false)
+    }
+}
+
+pub fn EditorState.select_layer(mut e: EditorState, layer: u64) -> Option<str> {
+    if !EditorState.commit_field(mut e) { return .None }
+    e.layer = layer
+    e.selected = .None
+    e.preview = .None
+    e.mods = ModifierSet.new()
+    e.layer_name = if layer < e.keymap.layers.len() {
+        match e.keymap.layers[layer].display_name {
+            .Some(d) => d.clone()
+            .None => "".clone()
+        }
+    } else {
+        "".clone()
+    }
+    .None
+}
+
+fn show_preview(mut e: EditorState, preview: QuickPreview) {
+    e.preview = .Some(QuickPreview.clone_preview(preview))
+    e.status = EditorState.report(e, "Preview")
+}
+
+pub fn EditorState.preview_letters(mut e: EditorState, letters: LetterLayout) {
+    let preview: Option<QuickPreview> = try {
+        Option.Some(letter_preview(e.keymap, e.layout, e.layer, letters)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, err.message())
+            return
+        }
+    }
+    if preview is .Some(p) { show_preview(mut e, p) }
+}
+
+pub fn EditorState.preview_alt_gui(mut e: EditorState) {
+    let preview: Option<QuickPreview> = try {
+        Option.Some(alt_gui_preview(e.keymap, e.layer)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, err.message())
+            return
+        }
+    }
+    if preview is .Some(p) { show_preview(mut e, p) }
+}
+
+pub fn EditorState.preview_function_row(mut e: EditorState) {
+    let preview: Option<QuickPreview> = try {
+        Option.Some(function_preview(e.keymap, e.layer)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, err.message())
+            return
+        }
+    }
+    if preview is .Some(p) { show_preview(mut e, p) }
+}
+
+pub fn EditorState.preview_transparent(mut e: EditorState) {
+    let preview: Option<QuickPreview> = try {
+        Option.Some(transparent_preview(e.keymap, e.layer)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, err.message())
+            return
+        }
+    }
+    if preview is .Some(p) { show_preview(mut e, p) }
+}
+
+pub fn EditorState.cancel_preview(mut e: EditorState) {
+    e.preview = .None
+    e.status = EditorState.report(e, "Canceled")
+}
+
+pub fn EditorState.apply_preview(mut e: EditorState) {
+    let applied_preview = match e.preview {
+        .None => return
+        .Some(_) => true
+    }
+    let _ = applied_preview
+    let before = e.keymap.source.clone()
+    let result = try {
+        // borrow the preview directly while it is stored in the option
+        if e.preview is .Some(p) {
+            e.keymap.apply_quick(e.layer, p)?
+        }
+        Option<EditError>.None
+    } catch {
+        err => Option<EditError>.Some(err)
+    }
+    if result is .Some(err) {
+        e.status = EditorState.report(e, err.message())
+        return
+    }
+    e.history.record(before, e.keymap.source)
+    let message = if e.keymap.source == before { "Nothing to change" } else { "Edited" }
+    e.status = EditorState.report(e, message)
+    e.preview = .None
+    EditorState.refresh_binding(mut e)
+}
+
+pub fn EditorState.begin_replace_from_path(mut e: EditorState) needs { std.sys.Fs } {
+    let text = e.replace_path.trim()
+    if text.len() == 0 {
+        e.status = EditorState.report(e, "Type a keymap path to replace from.")
+        return
+    }
+    match parse_keymap_file(text) {
+        .Ok(candidate) => offer_replace(mut e, candidate, text.clone()),
+        .Err(message) => {
+            e.status = EditorState.report(e, "Replace failed: ${message}. The file was not written.")
+        }
+    }
+}
+
+pub fn EditorState.replace_with_stock(mut e: EditorState) {
+    let candidate = KeymapFile.parse(bundled_stock()) catch {
+        err => {
+            e.status = EditorState.report(e, "Replace failed: ${err.message()}. The file was not written.")
+            return
+        }
+    }
+    offer_replace(mut e, candidate, BUNDLED_STOCK_SOURCE.clone())
+}
+
+pub fn EditorState.reload_from_disk(mut e: EditorState) {
+    let candidate = KeymapFile.parse(e.disk) catch {
+        err => {
+            e.status = EditorState.report(e, "Replace failed: ${err.message()}. The file was not written.")
+            return
+        }
+    }
+    let label = "the file on disk (${e.path})"
+    offer_replace(mut e, candidate, label)
+}
+
+pub fn offer_replace(mut e: EditorState, candidate: KeymapFile, source: str) {
+    if !candidate.matches_layout_len(e.layout.len()) {
+        let mismatch = layout_mismatch_for(candidate, e.layout.len())
+        e.status = EditorState.report(e, "Replace: ${mismatch}")
+        return
+    }
+    if !EditorState.commit_field(mut e) { return }
+    let preview = replace_preview(e.keymap, candidate)
+    if preview.identical {
+        e.replacement = .None
+        e.status = EditorState.report(e, "Nothing to change")
+        return
+    }
+    e.status = EditorState.report(e, "Replace preview")
+    e.replacement = .Some(PendingReplace { preview, source: source.clone() })
+}
+
+pub fn EditorState.cancel_replace(mut e: EditorState) {
+    e.replacement = .None
+    e.status = EditorState.report(e, "Canceled")
+}
+
+pub fn EditorState.apply_replace(mut e: EditorState) {
+    let pending = std.mem.replace(mut e.replacement, Option<PendingReplace>.None)
+    let p = match pending {
+        .Some(p) => p
+        .None => return
+    }
+    let before = e.keymap.source.clone()
+    let result = try {
+        e.keymap.apply_replace(p.preview)?
+        Option<EditError>.None
+    } catch {
+        err => Option<EditError>.Some(err)
+    }
+    if result is .Some(err) {
+        e.status = EditorState.report(e, err.message())
+        e.replacement = .Some(p)
+        return
+    }
+    e.history.record(before, e.keymap.source)
+    e.status = EditorState.report(e, "Replaced")
+    EditorState.reset_after_replace(mut e)
+}
+
+pub fn EditorState.reset_after_replace(mut e: EditorState) {
+    EditorState.clamp_layer(mut e)
+    e.selected = .None
+    e.preview = .None
+    e.mods = ModifierSet.new()
+    e.layer_name = if e.layer < e.keymap.layers.len() {
+        match e.keymap.layers[e.layer].display_name {
+            .Some(d) => d.clone()
+            .None => "".clone()
+        }
+    } else {
+        "".clone()
+    }
+    e.binding = ""
+}
+
+pub fn EditorState.clamp_layer(mut e: EditorState) {
+    if e.keymap.layers.len() == 0 {
+        e.layer = 0u64
+    } else if e.layer >= e.keymap.layers.len() {
+        e.layer = e.keymap.layers.len() - 1u64
+    }
+}
+
+pub fn EditorState.toggle_modifier(mut e: EditorState, index: u64) {
+    e.mods.toggle(index)
+}
+
+pub fn EditorState.apply_style(mut e: EditorState, style: ModifierStyle) {
+    let index = match e.selected {
+        .Some(i) => i
+        .None => {
+            e.status = EditorState.report(e, "Select a key first")
+            return
+        }
+    }
+    if !EditorState.commit_field(mut e) { return }
+    let before = e.keymap.source.clone()
+    let outcome = try {
+        Option<ModifierOutcome>.Some(e.keymap.apply_modifier(e.layer, index, e.mods, style)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, err.message())
+            return
+        }
+    }
+    if outcome is .Some(out) {
+        match out {
+            .Wrote { note } => {
+                e.history.record(before, e.keymap.source)
+                e.status = EditorState.report(e, match note { .Some(n) => n, .None => "Edited".clone() })
+                EditorState.refresh_binding(mut e)
+            }
+            .Kept { message } => {
+                e.status = EditorState.report(e, message)
+            }
+        }
+    }
+}
+
+pub fn EditorState.apply_fill(mut e: EditorState, source: u64) {
+    if !EditorState.commit_field(mut e) { return }
+    let before = e.keymap.source.clone()
+    let result = try {
+        Option<LayerNotice>.Some(e.keymap.fill_layer(e.layer, source)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, err.message())
+            return
+        }
+    }
+    if result is .Some(notice) { finish_layer(mut e, before, notice.warning()) }
+}
+
+pub fn EditorState.apply_rename(mut e: EditorState) {
+    if !EditorState.commit_field(mut e) { return }
+    let name = e.layer_name.trim()
+    let before = e.keymap.source.clone()
+    let result = try {
+        e.keymap.rename_layer(e.layer, name)?
+        Option<EditError>.None
+    } catch {
+        err => Option<EditError>.Some(err)
+    }
+    if result is .Some(err) {
+        e.status = EditorState.report(e, err.message())
+        return
+    }
+    finish_layer(mut e, before, .None)
+}
+
+pub fn EditorState.apply_clear(mut e: EditorState, blank: BlankBinding) {
+    if !EditorState.commit_field(mut e) { return }
+    let before = e.keymap.source.clone()
+    let result = try {
+        Option<LayerNotice>.Some(e.keymap.clear_layer(e.layer, blank)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, err.message())
+            return
+        }
+    }
+    if result is .Some(notice) { finish_layer(mut e, before, notice.warning()) }
+}
+
+fn finish_layer(mut e: EditorState, before: str, warning: Option<str>) {
+    if e.keymap.source != before {
+        e.history.record(before, e.keymap.source)
+        e.status = EditorState.report(e, match warning { .Some(w) => w, .None => "Edited".clone() })
+    }
+    EditorState.refresh_binding(mut e)
+}
+
+pub fn EditorState.save(mut e: EditorState) needs { std.sys.Fs } {
+    if !EditorState.commit_field(mut e) { return }
+    let save_error: Option<SaveError> = try {
+        e.keymap.write_if_unchanged(e.path, e.disk)?
+        Option<SaveError>.None
+    } catch {
+        err => Option<SaveError>.Some(err)
+    }
+    if save_error is .Some(err) {
+        let place = match e.selected {
+            .Some(index) => "${EditorState.key_place(e, index)}: "
+            .None => ""
+        }
+        e.status = EditorState.report(e, "${place}Save failed: ${err.message}. The file was not written.")
+        return
+    }
+    e.disk = e.keymap.source.clone()
+    e.status = "Saved"
+}
+
+pub fn EditorState.zoom_by(mut e: EditorState, factor: f32) {
+    e.scale = std.f32.clamp(e.scale * factor, ZOOM_MIN, ZOOM_MAX)
+}
+
+pub fn EditorState.differs_from_disk(e: EditorState) -> bool {
+    if e.keymap.source != e.disk { return true }
+    let index = match e.selected {
+        .Some(i) => i
+        .None => return false
+    }
+    let field = e.binding.trim()
+    let current = e.keymap.binding(e.layer, index)
+    !(current is .Some(b) && b == field)
+}
+
+pub fn EditorState.request_close(mut e: EditorState) -> bool {
+    if !EditorState.differs_from_disk(e) { return true }
+    e.close_prompt = true
+    false
+}
+
+pub fn EditorState.keep_open(mut e: EditorState) {
+    e.close_prompt = false
+}
+
+pub fn EditorState.search_matches(e: EditorState) -> Vec<Pick> {
+    let out = Vec.new<Pick>()
+    let actions = search_actions(e.search)
+    for action in move actions {
+        out.push(Pick { binding: action.binding, title: action.title, detail: action.detail })
+    }
+    out
+}
+
+pub fn EditorState.apply_first(mut e: EditorState) {
+    let matches = EditorState.search_matches(e)
+    if matches.len() == 0 {
+        e.status = EditorState.report(e, "No matching key")
+        return
+    }
+    let binding = matches[0].binding.clone()
+    EditorState.apply_binding(mut e, binding)
+}
+
+pub fn EditorState.apply_pick(mut e: EditorState, index: u64) {
+    let matches = EditorState.search_matches(e)
+    if index >= matches.len() { return }
+    let binding = matches[index].binding.clone()
+    EditorState.apply_binding(mut e, binding)
+}
+
+pub fn EditorState.apply_binding(mut e: EditorState, binding: str) {
+    if e.selected is .None {
+        e.status = EditorState.report(e, "Select a key first")
+        return
+    }
+    e.binding = binding.clone()
+    let _ = EditorState.commit_field(mut e)
+}
+
+pub fn EditorState.undo(mut e: EditorState) {
+    let result = try {
+        Option<HistoryStep>.Some(e.history.undo(mut e.keymap)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, "Undo failed: ${err.message()}")
+            return
+        }
+    }
+    if result is .Some(step) {
+        match step {
+            .Restored => {
+                e.replacement = .None
+                EditorState.clamp_layer(mut e)
+                EditorState.refresh_binding(mut e)
+                e.status = EditorState.report(e, "Undone")
+            }
+            .End => e.status = EditorState.report(e, "Nothing to undo")
+        }
+    }
+}
+
+pub fn EditorState.redo(mut e: EditorState) {
+    let result = try {
+        Option<HistoryStep>.Some(e.history.redo(mut e.keymap)?)
+    } catch {
+        err => {
+            e.status = EditorState.report(e, "Redo failed: ${err.message()}")
+            return
+        }
+    }
+    if result is .Some(step) {
+        match step {
+            .Restored => {
+                e.replacement = .None
+                EditorState.clamp_layer(mut e)
+                EditorState.refresh_binding(mut e)
+                e.status = EditorState.report(e, "Redone")
+            }
+            .End => e.status = EditorState.report(e, "Nothing to redo")
+        }
+    }
+}
+
+pub fn EditorState.refresh_binding(mut e: EditorState) {
+    let index = match e.selected {
+        .Some(i) => i
+        .None => return
+    }
+    e.binding = e.keymap.binding(e.layer, index) ?? ""
+}
+
+pub fn EditorState.dismiss_guide(mut e: EditorState) needs { std.sys.Fs } {
+    match guide_flag_path(e.path) {
+        .None => {
+            e.status = EditorState.report(e, "Could not save the guide flag")
+        }
+        .Some(flag) => {
+            std.sys.write_text(flag, "dismissed\n") catch {
+                std.sys.IoError { .. } => {
+                    e.status = EditorState.report(e, "Could not save the guide flag")
+                    return
+                }
+            }
+            e.show_guide = false
+        }
+    }
+}
+
+pub fn EditorState.aligned(e: EditorState) -> bool {
+    e.keymap.matches_layout_len(e.layout.len())
+}
+
+pub fn EditorState.keyword_for(e: EditorState, index: u64) -> (str, str) {
+    let aligned = EditorState.aligned(e)
+    let legend = if index < e.layout.keys.len() { e.layout.keys[index].legend.clone() } else { "" }
+    let binding: Option<str> = if aligned { e.keymap.binding(e.layer, index) } else { Option.None }
+    let label: str = if aligned {
+        match binding {
+            .Some(b) => key_label(b)
+            .None => "".clone()
+        }
+    } else {
+        legend.clone()
+    }
+    let plain: str = if aligned {
+        match binding {
+            .Some(b) => {
+                let lbl = key_label(b)
+                let raw = b.trim()
+                match action_for_binding(b) {
+                    .Some(a) => {
+                        if a.title.trim().len() > 0 {
+                            a.title
+                        } else if lbl.trim().len() > 0 {
+                            lbl
+                        } else if raw.len() > 0 {
+                            raw.clone()
+                        } else {
+                            "unbound".clone()
+                        }
+                    }
+                    .None => if lbl.trim().len() > 0 {
+                        lbl
+                    } else if raw.len() > 0 {
+                        raw.clone()
+                    } else {
+                        "unbound".clone()
+                    }
+                }
+            }
+            .None => "unbound".clone()
+        }
+    } else if label.trim().len() == 0 {
+        "unbound".clone()
+    } else {
+        label.clone()
+    }
+    (label, plain)
+}
+
+pub fn EditorState.binding_note(e: EditorState) -> Option<(str, str)> {
+    match describe_binding(e.binding) {
+        .Some(action) => .Some((action.title, action.detail))
+        .None => .None
+    }
+}
+
+pub fn EditorState.function_row_available(e: EditorState) -> bool {
+    function_row_is_available(e.keymap)
+}
+
+pub fn EditorState.modifier_buttons() -> Vec<(str, str, str)> {
+    let out = Vec.new<(str, str, str)>()
+    let all = modifier_list()
+    for m in move all {
+        let id = "mod-${std.text.lower(m.keycode)}"
+        let on = "${m.label} on"
+        out.push((id, m.label.clone(), on))
+    }
+    out
+}
+
+pub fn guide_flag_path(keymap: str) -> Option<str> {
+    let name = match file_name_of(keymap) {
+        .Some(n) => n
+        .None => return .None
+    }
+    .Some(with_file_name(keymap, ".${name}.keyloom-guide"))
+}
+
+pub fn guide_is_dismissed(keymap: str) -> bool needs { std.sys.Fs } {
+    match guide_flag_path(keymap) {
+        .Some(flag) => file_exists(flag)
+        .None => false
+    }
+}
+
+pub fn layout_mismatch_for(keymap: KeymapFile, expected: u64) -> str {
+    let wrong = Vec.new<str>()
+    for layer in keymap.layers {
+        if layer.reserved && layer.spans.len() == 0u64 { continue }
+        let name = match layer.display_name {
+            .Some(d) => d.clone()
+            .None => layer.name.clone()
+        }
+        if layer.spans.len() == 0u64 {
+            wrong.push("${name} has no bindings")
+        } else if layer.spans.len() != expected {
+            wrong.push("${name} has ${layer.spans.len()} ${keys_word(layer.spans.len())}")
+        }
+    }
+    let joined = std.text.join(wrong, ", ")
+    "${joined}. The layout has ${expected} ${keys_word(expected)}. The file was not written."
+}
+
+pub fn load_layout(keymap_path: str) -> Result<(PhysicalLayout, bool), str> needs { std.sys.Fs } {
+    match sibling_info(keymap_path) {
+        .Some(sibling) => {
+            let text = std.sys.Fs.read_text(sibling) catch {
+                std.sys.IoError { .. } => return .Err("could not read ${sibling}")
+                std.Malformed { .. } => return .Err("layout JSON is invalid: bad UTF-8")
+            }
+            let layout = PhysicalLayout.parse(text) catch { e => return .Err(e.message()) }
+            .Ok((layout, false))
+        }
+        .None => {
+            let layout = PhysicalLayout.parse(bundled_info()) catch { e => return .Err(e.message()) }
+            .Ok((layout, true))
+        }
+    }
+}
+
+pub fn parse_keymap_file(path: str) -> Result<KeymapFile, str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .Err("could not read ${path}")
+        std.Malformed { .. } => return .Err("keymap is not UTF-8")
+    }
+    let parsed = KeymapFile.parse(text) catch { e => return .Err(e.message()) }
+    .Ok(parsed)
+}
+
+pub fn prepare_open(path: str) -> Result<(), str> needs { std.sys.Fs } {
+    match parse_keymap_file(path) {
+        .Ok(_) => {}
+        .Err(m) => return .Err(m)
+    }
+    match load_layout(path) {
+        .Ok(_) => {}
+        .Err(m) => return .Err(m)
+    }
+    .Ok(())
+}

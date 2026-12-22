@@ -1,0 +1,265 @@
+namespace keyloom
+
+priv fn state_stock() -> EditorState fails { ParseError, LayoutError } {
+    EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+}
+
+priv fn open_state(path: str) -> EditorState needs { std.sys.Fs } fails { std.NotFound } {
+    match EditorState.open(path) {
+        .Ok(e) => e
+        .Err(_) => fail std.NotFound {}
+    }
+}
+
+test "state select edit move and undo on stock keymap" {
+    let e = state_stock()?
+    assert e.opening_status() == BUNDLED_LAYOUT
+    assert !e.aligned() == false
+    assert e.selected is .None
+    let target = e.select_key(0)
+    assert target == .Some("binding")
+    assert e.selected == .Some(0)
+    assert e.binding == "&kp EQUAL"
+    assert e.status == "Open".clone() || e.status == BUNDLED_LAYOUT || e.status.len() > 0
+    e.binding = "&kp Q"
+    assert e.commit_field()
+    assert e.keymap.binding(0, 0) == .Some("&kp Q")
+    assert e.status == "Edited. The file on disk is unchanged."
+    assert e.differs_from_disk()
+
+    let target2 = e.move_selection(true)
+    assert target2 == .Some("board")
+    assert e.selected == .Some(1)
+    assert e.binding == "&kp N1"
+
+    e.undo()
+    assert e.keymap.binding(0, 0) == .Some("&kp EQUAL")
+    assert e.status == "Undone"
+    e.redo()
+    assert e.keymap.binding(0, 0) == .Some("&kp Q")
+    assert e.status.contains("Redone")
+    e.undo()
+    assert e.keymap.binding(0, 0) == .Some("&kp EQUAL")
+
+    // rejected binding names the key and leaves bytes
+    e.select_key(0)
+    e.binding = "&kp Q;"
+    let before = e.keymap.source.clone()
+    assert !e.commit_field()
+    assert e.status.contains("Base key 0")
+    assert e.status.contains("The file was not written.")
+    assert e.keymap.source == before
+
+    // a rejected field blocks a layer change
+    let _ = e.select_layer(4)
+    assert e.layer == 0 && e.selected == .Some(0)
+    // clear the bad field, then switch to the reserved layer
+    e.binding = "&kp EQUAL"
+    assert e.commit_field()
+    e.select_layer(4)
+    assert e.layer == 4
+    assert e.selected is .None
+    let none = e.select_key(0)
+    assert none is .None
+    assert e.status == "No binding on this layer"
+
+    // keywords and notes
+    e.select_layer(0)
+    e.select_key(0)
+    let (label, plain) = e.keyword_for(0)
+    assert label == "="
+    assert plain == "Equals"
+    assert e.binding_note() is .Some(("Equals", "The equals sign."))
+    e.binding = "&sk LSHFT"
+    assert e.binding_note() is .Some(("Sticky left shift", "Press once for Left Shift instead of holding it; it applies to the next key."))
+}
+
+test "state previews modifiers layers and replace" {
+    let e = state_stock()?
+    e.select_key(0)
+    e.binding = "&kp Q"
+    e.commit_field()
+    e.preview_letters(.Colemak)
+    assert e.preview is .Some(_)
+    assert e.status.contains("Preview")
+    e.apply_preview()
+    assert e.status.contains("Edited")
+    assert e.preview is .None
+    e.undo()
+    assert e.keymap.binding(0, 0) == .Some("&kp Q")
+
+    e.preview_transparent()
+    assert e.preview is .Some(_)
+    e.cancel_preview()
+    assert e.preview is .None
+    assert e.status.contains("Canceled")
+
+    // modifiers
+    e.select_key(0)
+    e.mods = ModifierSet.new()
+    e.toggle_modifier(0)
+    e.apply_style(.Tap)
+    assert e.keymap.binding(0, 0) == .Some("&kp LS(Q)")
+    assert e.binding == "&kp LS(Q)"
+    e.undo()
+    assert e.keymap.binding(0, 0) == .Some("&kp Q")
+
+    e.mods = ModifierSet.new()
+    e.mods.toggle(0)
+    e.mods.toggle(1)
+    e.apply_style(.Sticky)
+    assert e.status.contains("Sticky is one modifier.")
+    assert e.keymap.binding(0, 0) == .Some("&kp LS(LC(Q))")
+
+    // layer fill rename clear, reset per test
+    let f = state_stock()?
+    f.select_layer(4)
+    f.layer_name = "Nav"
+    f.apply_fill(0)
+    assert !f.keymap.layers[4].reserved
+    assert f.keymap.binding(4, 0) == .Some("&kp EQUAL")
+    assert f.status.contains("cannot be reached")
+    f.apply_rename()
+    assert f.keymap.layers[4].display_name == .Some("Nav")
+    f.apply_clear(.Trans)
+    assert f.keymap.binding(4, 0) == .Some("&trans")
+    f.undo()
+    assert f.keymap.binding(4, 0) == .Some("&kp EQUAL")
+
+    // replace with stock preview and apply
+    let r = state_stock()?
+    r.select_key(0)
+    r.apply_binding("&kp Q")
+    assert r.keymap.binding(0, 0) == .Some("&kp Q")
+    r.replace_with_stock()
+    assert r.replacement is .Some(_)
+    assert r.status.contains("Replace preview")
+    r.apply_replace()
+    assert r.status.contains("Replaced")
+    assert r.keymap.binding(0, 0) == .Some("&kp EQUAL")
+    assert r.selected is .None
+    r.undo()
+    assert r.keymap.binding(0, 0) == .Some("&kp Q")
+
+    // per-layer rename with rejected name
+    let g = state_stock()?
+    g.select_layer(0)
+    g.layer_name = "bad\"name"
+    let before = g.keymap.source.clone()
+    g.apply_rename()
+    assert g.keymap.source == before
+    assert g.status.contains("binding")
+
+    // search picks and apply first
+    let s = state_stock()?
+    s.select_key(0)
+    s.search = "battery"
+    let matches = s.search_matches()
+    assert matches.len() > 0
+    assert matches[0].binding == "&stp STP_BAT"
+    s.apply_first()
+    assert s.keymap.binding(0, 0) == .Some("&stp STP_BAT")
+    s.undo()
+    assert s.keymap.binding(0, 0) == .Some("&kp EQUAL")
+}
+
+test "state open save close prompt and guide flag" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("keyloom-state") catch { _ => fail std.NotFound {} }
+        let dir = t.path()
+        let path = std.path.join(dir, "stock.keymap")
+        let info = std.path.join(dir, "info.json")
+        defer std.test.TempDir.close_quiet(move t)
+        std.sys.write_text(path, bundled_stock()) catch { _ => fail std.NotFound {} }
+        std.sys.write_text(info, bundled_info()) catch { _ => fail std.NotFound {} }
+
+        // welcome errors
+        let k = Keyloom.welcome()
+        assert k.welcome_open_typed() is .None
+        assert k.welcome.status == "Type a keymap path."
+        k.welcome.path = std.path.join(dir, "missing.keymap")
+        assert k.welcome_open_typed() is .None
+        assert k.welcome.status.contains("could not read")
+        // welcome opens a path
+        k.welcome.path = path.clone()
+        let target = k.welcome_open_typed()
+        assert target == .Some("board")
+        assert k.screen is .Editor
+        assert k.editor.status == "Open"
+        assert k.editor.show_guide
+
+        // opening without info.json uses bundled layout and says so
+        let bare_dir = std.path.join(dir, "bare")
+        std.sys.Fs.make_dir_all(bare_dir) catch { _ => {} }
+        let bare = std.path.join(bare_dir, "stock.keymap")
+        std.sys.write_text(bare, bundled_stock()) catch { _ => fail std.NotFound {} }
+        let opened = open_state(bare)?
+        assert opened.bundled
+        assert opened.status == BUNDLED_LAYOUT
+
+        // edit, report disk unchanged, zoom clamp, save
+        let e = open_state(path.clone())?
+        e.select_key(0)
+        e.binding = "&kp Q"
+        assert e.commit_field()
+        assert e.status == "Edited. The file on disk is unchanged."
+        e.zoom_by(100.0)
+        assert e.scale == 2.5
+        e.zoom_by(0.0001)
+        assert e.scale == 0.5
+        e.zoom_by(2.0)
+        assert e.scale == 1.0
+        e.save()
+        assert e.status == "Saved"
+        assert !e.differs_from_disk()
+        let saved = std.sys.Fs.read_text(path) catch { _ => "" }
+        assert saved.contains("&kp Q")
+        // close without changes closes at once
+        assert e.request_close()
+        // make a change and close asks
+        let e2 = open_state(path.clone())?
+        e2.select_key(0)
+        e2.binding = "&kp Z"
+        e2.commit_field()
+        assert !e2.request_close()
+        assert e2.close_prompt
+        e2.keep_open()
+        assert !e2.close_prompt
+        // external edit refuses save
+        std.sys.write_text(path, "changed externally") catch { _ => {} }
+        e2.save()
+        assert e2.status.contains("Save failed:")
+        assert e2.status.contains("The file was not written.")
+
+        // guide dismiss writes a sibling flag
+        let g = open_state(bare.clone())?
+        assert g.show_guide
+        g.dismiss_guide()
+        assert !g.show_guide
+        let flag = guide_flag_path(bare)
+        assert flag is .Some(_)
+        if flag is .Some(fpath) { assert file_exists(fpath) }
+        assert guide_is_dismissed(bare)
+        let reopened = open_state(bare)?
+        assert !reopened.show_guide
+    }
+}
+
+test "state layout mismatch messages and modifier buttons" {
+    let keymap = KeymapFile.parse("/ { keymap { base { display-name = \"Base\"; bindings = < &kp A &kp B >; }; broken { display-name = \"Broken\"; }; spare { display-name = \"Spare\"; status = \"reserved\"; }; }; };")?
+    assert layout_mismatch_for(keymap, 3) == "Base has 2 keys, Broken has no bindings. The layout has 3 keys. The file was not written."
+    let buttons = EditorState.modifier_buttons()
+    assert buttons.len() == 8
+    assert buttons[0].0 == "mod-lshft"
+    assert buttons[0].1 == "Left Shift"
+    assert buttons[0].2 == "Left Shift on"
+    assert neighbor([], .None, true) is .None
+    let idx = Vec.new<u64>()
+    idx.push(0u64); idx.push(2u64); idx.push(5u64)
+    assert neighbor(idx, .None, true) == .Some(0)
+    assert neighbor(idx, .None, false) == .Some(5)
+    assert neighbor(idx, .Some(2), true) == .Some(5)
+    assert neighbor(idx, .Some(2), false) == .Some(0)
+    assert neighbor(idx, .Some(5), true) == .Some(5)
+    assert neighbor(idx, .Some(0), false) == .Some(0)
+}

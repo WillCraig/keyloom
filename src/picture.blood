@@ -1,19 +1,19 @@
 namespace keyloom
 
-const UNIT: f32 = 28.0
-const GAP: f32 = 3.0
-const PAD: f32 = 16.0
-const TITLE: f32 = 22.0
-const CELL: f32 = 34.0
-const COLUMNS: u64 = 10
-const MAX_EDGE: i32 = 8192
+const PIC_UNIT: f32 = 28.0
+const PIC_GAP: f32 = 3.0
+const PIC_PAD: f32 = 16.0
+const PIC_TITLE: f32 = 22.0
+const PIC_CELL: f32 = 34.0
+const PIC_COLUMNS: u64 = 10
+const PIC_MAX_EDGE: i32 = 8192
 
-const CANVAS_R: u8 = 0x14
-const CANVAS_G: u8 = 0x14
-const CANVAS_B: u8 = 0x1a
-const KEY_R: u8 = 0x2a
-const KEY_G: u8 = 0x28
-const KEY_B: u8 = 0x33
+const PIC_CANVAS_R: u8 = 0x14
+const PIC_CANVAS_G: u8 = 0x14
+const PIC_CANVAS_B: u8 = 0x1a
+const PIC_KEY_R: u8 = 0x2a
+const PIC_KEY_G: u8 = 0x28
+const PIC_KEY_B: u8 = 0x33
 
 pub struct RenderError {
     pub message: str
@@ -60,7 +60,7 @@ fn snap_i32(value: f32) -> i32 {
 }
 
 fn u32_edge(value: i32) -> u32 fails { RenderError } {
-    if value < 1 || value > MAX_EDGE {
+    if value < 1 || value > PIC_MAX_EDGE {
         fail RenderError { message: "the layout is too large to render" }
     }
     value.to_u32()
@@ -70,7 +70,7 @@ fn layout_canvas(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Canvas f
     let titles = Vec.new<(i32, i32, str)>()
     let keys = Vec.new<KeyBox>()
     let width: i32 = 1
-    let y = snap_i32(PAD)
+    let y = snap_i32(PIC_PAD)
     let layer_index: u64 = 0
     while layer_index < keymap.layers.len() {
         let layer = keymap.layers[layer_index]
@@ -78,8 +78,8 @@ fn layout_canvas(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Canvas f
             .Some(n) => n.clone()
             .None => layer.name.clone()
         }
-        titles.push((snap_i32(PAD), y + snap_i32(14.0), name))
-        y += snap_i32(TITLE)
+        titles.push((snap_i32(PIC_PAD), y + snap_i32(14.0), name))
+        y += snap_i32(PIC_TITLE)
         let used_placed = false
         let layer_w: i32 = 0
         let layer_h: i32 = 0
@@ -102,7 +102,7 @@ fn layout_canvas(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Canvas f
             for box in move boxes { keys.push(box) }
         }
         if layer_w > width { width = layer_w }
-        y += layer_h + snap_i32(PAD)
+        y += layer_h + snap_i32(PIC_PAD)
         layer_index += 1
     }
     if y < 1 { y = 1 }
@@ -120,8 +120,8 @@ fn placed_keys(
     let (extent_w, extent_h) = layout.extent()
     let boxes = Vec.new<KeyBox>()
     let index: u64 = 0
-    let lw: i32 = snap_i32(extent_w * UNIT + PAD * 2.0)
-    let lh: i32 = snap_i32(extent_h * UNIT)
+    let lw: i32 = snap_i32(extent_w * PIC_UNIT + PIC_PAD * 2.0)
+    let lh: i32 = snap_i32(extent_h * PIC_UNIT)
     while index < layout.len() {
         if layout.key_center(index) is .Some((center_x, center_y)) {
             let key = layout.keys[index]
@@ -129,11 +129,11 @@ fn placed_keys(
                 .Some(binding) => key_label(binding)
                 .None => ""
             }
-            let width = std.f32.max(key.w * UNIT - GAP, 1.0)
-            let height = std.f32.max(key.h * UNIT - GAP, 1.0)
+            let width = std.f32.max(key.w * PIC_UNIT - PIC_GAP, 1.0)
+            let height = std.f32.max(key.h * PIC_UNIT - PIC_GAP, 1.0)
             boxes.push(KeyBox {
-                x: snap_i32(PAD + center_x * UNIT - width / 2.0)
-                y: top + snap_i32(center_y * UNIT - height / 2.0)
+                x: snap_i32(PIC_PAD + center_x * PIC_UNIT - width / 2.0)
+                y: top + snap_i32(center_y * PIC_UNIT - height / 2.0)
                 w: snap_i32(width)
                 h: snap_i32(height)
                 rotation_deg: key.rotation_deg
@@ -150,26 +150,26 @@ fn grid_keys(keymap: KeymapFile, layer: u64, top: i32) -> (i32, i32, Vec<KeyBox>
     let boxes = Vec.new<KeyBox>()
     let index: u64 = 0
     while index < count {
-        let column = index % COLUMNS
-        let row = index / COLUMNS
+        let column = index % PIC_COLUMNS
+        let row = index / PIC_COLUMNS
         let label = match keymap.binding(layer, index) {
             .Some(binding) => key_label(binding)
             .None => ""
         }
         boxes.push(KeyBox {
-            x: snap_i32(PAD + f32_from_usize(column) * CELL)
-            y: top + snap_i32(f32_from_usize(row) * CELL)
-            w: snap_i32(CELL - GAP)
-            h: snap_i32(CELL - GAP)
+            x: snap_i32(PIC_PAD + f32_from_usize(column) * PIC_CELL)
+            y: top + snap_i32(f32_from_usize(row) * PIC_CELL)
+            w: snap_i32(PIC_CELL - PIC_GAP)
+            h: snap_i32(PIC_CELL - PIC_GAP)
             rotation_deg: 0.0
             label
         })
         index += 1
     }
-    let rows0 = (count + COLUMNS - 1) / COLUMNS
+    let rows0 = (count + PIC_COLUMNS - 1) / PIC_COLUMNS
     let rows = if rows0 < 1u64 { 1u64 } else { rows0 }
-    let width = snap_i32(PAD * 2.0 + f32_from_usize(COLUMNS) * CELL)
-    let height = snap_i32(f32_from_usize(rows) * CELL)
+    let width = snap_i32(PIC_PAD * 2.0 + f32_from_usize(PIC_COLUMNS) * PIC_CELL)
+    let height = snap_i32(f32_from_usize(rows) * PIC_CELL)
     (width, height, boxes)
 }
 
@@ -230,9 +230,9 @@ fn to_png(canvas: Canvas) -> Vec<u8> fails { RenderError } {
     let pixels = Vec.filled<u8>(total, 0u8)
     let i: u64 = 0
     while i < total {
-        pixels[i] = CANVAS_R
-        pixels[i + 1] = CANVAS_G
-        pixels[i + 2] = CANVAS_B
+        pixels[i] = PIC_CANVAS_R
+        pixels[i + 1] = PIC_CANVAS_G
+        pixels[i + 2] = PIC_CANVAS_B
         i += 3
     }
     for key in canvas.keys {
@@ -288,9 +288,9 @@ fn paint_turned(
             let local_y = std.f32.fma(cos_v, dy, -(sin_v * dx))
             if std.f32.abs(local_x) <= half_w && std.f32.abs(local_y) <= half_h {
                 let offset = (row.to_u64() * stride + column.to_u64()) * 3u64
-                pixels[offset] = KEY_R
-                pixels[offset + 1] = KEY_G
-                pixels[offset + 2] = KEY_B
+                pixels[offset] = PIC_KEY_R
+                pixels[offset + 1] = PIC_KEY_G
+                pixels[offset + 2] = PIC_KEY_B
             }
             column += 1
         }
@@ -323,9 +323,9 @@ fn paint(
         let column = x0
         while column < x1 {
             let offset = (row.to_u64() * stride + column.to_u64()) * 3u64
-            pixels[offset] = KEY_R
-            pixels[offset + 1] = KEY_G
-            pixels[offset + 2] = KEY_B
+            pixels[offset] = PIC_KEY_R
+            pixels[offset + 1] = PIC_KEY_G
+            pixels[offset + 2] = PIC_KEY_B
             column += 1
         }
         row += 1

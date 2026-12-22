@@ -178,7 +178,7 @@ test "alt gui function row and transparent previews apply and restore" {
     provide { std.sys.Host } {
         let stock = stock_quick()?
         let file = stock.file
-        assert function_row_available(file)
+        assert function_row_is_available(file)
         let preview = alt_gui_preview(file, 0)?
         let has_lalt = false
         for edit in preview.changes {
@@ -233,7 +233,7 @@ test "alt gui function row and transparent previews apply and restore" {
         assert f3.source == original
 
         let partial = KeymapFile.parse("/ { keymap { fn { bindings = < &kp F1 &mo 2 >; }; default_layer { bindings = < &kp A &kp B >; }; }; };")?
-        assert !function_row_available(partial)
+        assert !function_row_is_available(partial)
         assert function_preview(partial, 1)?.changes.len() == 0
 
         let f4 = KeymapFile.parse(original.clone())?

@@ -82,7 +82,7 @@ pub fn alt_gui_preview(file: KeymapFile, layer: u64) -> QuickPreview fails { Edi
     preview
 }
 
-pub fn function_row_available(file: KeymapFile) -> bool {
+pub fn function_row_is_available(file: KeymapFile) -> bool {
     match fn_keys(file) {
         .Some(_) => true
         .None => false
@@ -228,4 +228,16 @@ fn fn_keys(file: KeymapFile) -> Option<Vec<(u64, str)>> {
         number += 1
     }
     .Some(found)
+}
+
+pub fn QuickEdit.clone_edit(e: QuickEdit) -> QuickEdit {
+    QuickEdit { index: e.index, from: e.from.clone(), to: e.to.clone() }
+}
+
+pub fn QuickPreview.clone_preview(p: QuickPreview) -> QuickPreview {
+    let changes = Vec.new<QuickEdit>()
+    for e in p.changes { changes.push(QuickEdit.clone_edit(e)) }
+    let unchanged = Vec.new<QuickEdit>()
+    for e in p.unchanged { unchanged.push(QuickEdit.clone_edit(e)) }
+    QuickPreview { changes, unchanged }
 }
