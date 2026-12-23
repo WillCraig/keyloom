@@ -25,6 +25,13 @@ fixture_sha="$(sha256sum fixtures/adv360/stock.keymap | awk '{print $1}')"
 
 "$bin" --version
 "$bin" validate "$tmp/kit/stock.keymap" | grep -qx ok
+# A failing validate prints to stderr, not stdout, and exits 1.
+if "$bin" validate "$tmp/nonexistent.keymap" 1>"$tmp/out.txt" 2>"$tmp/err.txt"; then
+  echo "smoke: validate of a missing keymap should fail" >&2
+  exit 1
+fi
+test ! -s "$tmp/out.txt"
+grep -q "could not read" "$tmp/err.txt"
 before="$("$bin" get "$tmp/kit/stock.keymap" --layer 0 --key 0 --json)"
 printf '%s\n' "$before" | grep -q '"binding": "&kp EQUAL"'
 "$bin" set "$tmp/kit/stock.keymap" --layer 0 --key 0 --binding '&kp Q' --dry-run --json | grep -q '"wrote": false'

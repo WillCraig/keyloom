@@ -16,11 +16,6 @@ priv fn run_cmd(parts: Vec<str>) -> (i32, str, str) needs { std.sys.Fs, std.sys.
     }
 }
 
-priv fn copy_fixture(src: str, dst: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let text = std.sys.Fs.read_text(src)?
-    std.sys.write_text(dst, text)?
-}
-
 test "help usage exit codes and gui routing" {
     provide { std.sys.Host } {
         let (code, stdout, stderr) = run_cmd(argv(["help"]))
@@ -149,6 +144,47 @@ test "diff and validate compare keymap json" {
         let (code, stdout, _) = run_cmd(argv(["validate", "--json", path.clone()]))
         assert code == 0
         assert stdout.contains("\"json_matches\": true")
+    }
+}
+
+test "huge numeric keys fail safely and read errors are not doubled" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("keyloom-cli-key")?
+        let dir = t.path()
+        let path = std.path.join(dir, "board.keymap")
+        defer std.test.TempDir.close_quiet(move t)
+        std.sys.write_text(path, TINY)?
+        let huge = "99999999999999999999999999"
+
+        // An overflowing numeric --key falls back to name search, like old Rust.
+        let (code, _, stderr) = run_cmd(argv(["get", path.clone(), "--layer", "0", "--key", huge.clone()]))
+        assert code == 1
+        assert stderr.contains("no key named")
+        // set fails the same way and leaves the file byte-identical.
+        let (code, _, stderr2) = run_cmd(argv(["set", path.clone(), "--layer", "0", "--key", huge, "--binding", "&kp Q"]))
+        assert code == 1
+        assert stderr2.contains("no key named")
+        assert (std.sys.Fs.read_text(path)?) == TINY
+
+        // A missing keymap reports one "could not read", not a doubled message.
+        let missing = std.path.join(dir, "missing.keymap")
+        let (code, _, stderr3) = run_cmd(argv(["validate", missing.clone()]))
+        assert code == 1
+        assert stderr3.contains("could not read ${missing}")
+        assert !stderr3.contains("could not read ${missing}: could not read")
+
+        // diff against an explicit missing keymap.json is single too.
+        let (code, _, stderr4) = run_cmd(argv(["diff", path.clone(), missing.clone()]))
+        assert code == 1
+        assert stderr4.contains("could not read ${missing}")
+        assert !stderr4.contains("could not read ${missing}: could not read")
+
+        // Parse failures keep the parser detail instead of collapsing to a stub.
+        let bad = std.path.join(dir, "bad.keymap")
+        std.sys.write_text(bad, "/ { keymap { compatible = \"zmk,keymap\"; default_layer { bindings = < &kp A >; } }")?
+        let (code, _, stderr5) = run_cmd(argv(["validate", bad.clone()]))
+        assert code == 1
+        assert stderr5.contains("devicetree has a syntax error near")
     }
 }
 

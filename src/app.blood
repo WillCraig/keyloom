@@ -71,7 +71,6 @@ fn c_hover() -> ui.Color { ui.Color.srgb(52u8, 49u8, 64u8, 1.0) }
 fn c_scrim() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 0.45) }
 
 fn small_font() -> ui.Font { ui.Font.sized(14.0, ui.FACE_REGULAR) }
-fn keycap_font() -> ui.Font { ui.Font.sized(12.0, ui.FACE_REGULAR) }
 fn title_font() -> ui.Font { ui.Font.sized(14.0, ui.FACE_SEMIBOLD) }
 
 fn base_text_style() -> ui.Style {
@@ -137,16 +136,6 @@ fn layer_name_id() -> ui.Id { editor_root_id().child("layer-actions").child("lay
 fn replace_path_id() -> ui.Id { editor_root_id().child("replace-actions").child("replace-path") }
 fn close_keep_id() -> ui.Id {
     ui.key("root").child("close-scrim").child("close-prompt").child("close-buttons").child("close-keep")
-}
-
-fn field_id(field: FieldId) -> ui.Id {
-    match field {
-        .WelcomePath => welcome_path_id()
-        .LayerName => layer_name_id()
-        .ReplacePath => replace_path_id()
-        .Search => find_id()
-        .Binding => binding_id()
-    }
 }
 
 fn focus_target_id(k: Keyloom, target: FocusTarget) -> Option<ui.Id> {

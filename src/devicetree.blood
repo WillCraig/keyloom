@@ -70,6 +70,18 @@ struct Parser {
     pos: u64
     directives: Vec<Directive>
     keymap_layers: Option<Vec<RawLayer>>
+    depth: u64
+}
+
+/// Maximum nested node depth before the parser reports a syntax error.
+/// Arbitrary bytes must never be able to overflow the parser stack.
+const MAX_NODE_DEPTH: u64 = 128
+
+fn enter_node(mut p: Parser) fails { ParseError } {
+    if p.depth >= MAX_NODE_DEPTH {
+        fail ParseError.Syntax { detail: "node nesting too deep" }
+    }
+    p.depth += 1
 }
 
 fn is_space(b: u8) -> bool {
@@ -413,73 +425,6 @@ fn group_binding_spans(tokens: Vec<CellToken>) -> Option<Vec<Span>> {
     .Some(spans)
 }
 
-fn skip_generic_value(mut p: Parser) -> (Span, u64) fails { ParseError } {
-    // p.pos is at the first value byte. Consume a property value up to `;` at depth 0.
-    // Returns the value's trimmed span and the position of its terminating semicolon.
-    let start = p.pos
-    let last_end = start
-    let angles: u64 = 0
-    let parens: u64 = 0
-    let brackets: u64 = 0
-    let braces: u64 = 0
-    while p.pos < p.src.len() {
-        let b = p.src.byte(p.pos)
-        if b == '/' && p.pos + 1 < p.src.len() {
-            let next = p.src.byte(p.pos + 1)
-            if next == '/' {
-                p.pos += 2
-                while p.pos < p.src.len() && p.src.byte(p.pos) != '\n' { p.pos += 1 }
-                continue
-            }
-            if next == '*' {
-                p.pos += 2
-                let closed = false
-                while p.pos + 1 < p.src.len() {
-                    if p.src.byte(p.pos) == '*' && p.src.byte(p.pos + 1) == '/' {
-                        p.pos += 2
-                        closed = true
-                        break
-                    }
-                    p.pos += 1
-                }
-                if !closed { fail ParseError.Syntax { detail: "unterminated comment" } }
-                continue
-            }
-        }
-        if b == '"' {
-            parse_quoted(mut p)?
-            last_end = p.pos
-            continue
-        }
-        if is_space(b) {
-            p.pos += 1
-            continue
-        }
-        if b == ';' && angles == 0 && parens == 0 && brackets == 0 && braces == 0 {
-            return (Span { start, end: last_end }, p.pos)
-        }
-        match b {
-            '<' => angles += 1
-            '>' => { if angles == 0 { fail ParseError.Syntax { detail: "unexpected >" } }; angles -= 1 }
-            '(' => parens += 1
-            ')' => { if parens == 0 { fail ParseError.Syntax { detail: "unexpected )" } }; parens -= 1 }
-            '[' => brackets += 1
-            ']' => { if brackets == 0 { fail ParseError.Syntax { detail: "unexpected ]" } }; brackets -= 1 }
-            '{' => braces += 1
-            '}' => {
-                if braces == 0 {
-                    fail ParseError.Syntax { detail: "missing ; before }" }
-                }
-                braces -= 1
-            }
-            _ => {}
-        }
-        p.pos += 1
-        last_end = p.pos
-    }
-    fail ParseError.Syntax { detail: "unterminated property" }
-}
-
 fn parse_property_name(mut p: Parser) -> str {
     let start = p.pos
     while p.pos < p.src.len() {
@@ -501,7 +446,14 @@ fn parse_keymap_body(mut p: Parser) -> Vec<RawLayer> fails { ParseError } {
         let stmt_start = p.pos
         let first = parse_property_name(mut p)
         if first.len() == 0 {
-            fail ParseError.Syntax { detail: "unexpected byte in keymap" }
+            if peek(p) == '&' {
+                // A layer defined by reference: '&base { ... }'.
+                p.pos += 1
+                first = parse_property_name(mut p)
+                if first.len() == 0 { fail ParseError.Syntax { detail: "empty reference node" } }
+            } else {
+                fail ParseError.Syntax { detail: "unexpected byte in keymap" }
+            }
         }
         skip_trivia(mut p)?
         let node_name = first
@@ -514,7 +466,9 @@ fn parse_keymap_body(mut p: Parser) -> Vec<RawLayer> fails { ParseError } {
         }
         if peek(p) == '{' {
             p.pos += 1
+            enter_node(mut p)?
             let layer = parse_layer_body(mut p, move node_name, stmt_start)?
+            p.depth -= 1
             skip_trivia(mut p)?
             if peek(p) != ';' { fail ParseError.Syntax { detail: "expected ; after layer" } }
             p.pos += 1
@@ -555,7 +509,14 @@ fn parse_layer_body(mut p: Parser, move name: str, node_start: u64) -> RawLayer 
         let prop_start = p.pos
         let prop_name = parse_property_name(mut p)
         if prop_name.len() == 0 {
-            fail ParseError.Syntax { detail: "unexpected byte in layer" }
+            if peek(p) == '&' {
+                // A reference node nested inside a layer body.
+                p.pos += 1
+                prop_name = parse_property_name(mut p)
+                if prop_name.len() == 0 { fail ParseError.Syntax { detail: "empty reference node" } }
+            } else {
+                fail ParseError.Syntax { detail: "unexpected byte in layer" }
+            }
         }
         skip_trivia(mut p)?
         if peek(p) == '{' || peek(p) == ':' {
@@ -570,7 +531,9 @@ fn parse_layer_body(mut p: Parser, move name: str, node_start: u64) -> RawLayer 
             }
             if peek(p) != '{' { fail ParseError.Syntax { detail: "expected {" } }
             p.pos += 1
+            enter_node(mut p)?
             let _ = parse_layer_body(mut p, move name2, prop_start)?
+            p.depth -= 1
             skip_trivia(mut p)?
             if peek(p) != ';' { fail ParseError.Syntax { detail: "expected ; after node" } }
             p.pos += 1
@@ -634,22 +597,17 @@ fn consume_property(
         let limit = p.src.len()
         p.pos += 1
         let toks = parse_cell_tokens(mut p, limit)?
-        // Check whether anything except trivia follows before ';'.
+        // parse_cell_tokens leaves pos just after the closing '>'. Record the
+        // exact value end BEFORE skipping trivia so trailing comments stay
+        // outside the value span.
+        let value_end = p.pos
         skip_trivia(mut p)?
         if peek(p) == ';' {
-            let value_end = p.pos - 1
-            // include the '>' that parse_cell_tokens consumed
-            let ve = p.pos
-            // trim trailing whitespace already skipped; value ends at '>'
-            // parse_cell_tokens left pos after '>', and skip_trivia moved it.
-            // Find the '>' immediately before the skipped trivia by scanning back.
-            while ve > value_start && is_space(p.src.byte(ve - 1)) { ve -= 1 }
-            let _ = value_end
             let end = p.pos + 1
             p.pos += 1
             return (
                 Span { start: prop_start, end },
-                Span { start: value_start, end: ve },
+                Span { start: value_start, end: value_end },
                 ValueKind.Cells,
                 toks,
             )
@@ -665,17 +623,16 @@ fn consume_property(
     }
     if peek(p) == '"' {
         parse_quoted(mut p)?
+        // parse_quoted leaves pos just after the closing quote; record the
+        // exact value end BEFORE skipping trivia.
+        let value_end = p.pos
         skip_trivia(mut p)?
         if peek(p) == ';' {
-            let value_end = p.pos - 1
-            let ve = p.pos
-            while ve > value_start && is_space(p.src.byte(ve - 1)) { ve -= 1 }
-            let _ = value_end
             let end = p.pos + 1
             p.pos += 1
             return (
                 Span { start: prop_start, end },
-                Span { start: value_start, end: ve },
+                Span { start: value_start, end: value_end },
                 ValueKind.String,
                 [],
             )
@@ -804,6 +761,7 @@ fn parse_node_at(mut p: Parser) fails { ParseError } {
     }
     if peek(p) == '{' {
         p.pos += 1
+        enter_node(mut p)?
         if name == "keymap" && p.keymap_layers is .None {
             let layers = parse_keymap_body(mut p)?
             p.keymap_layers = .Some(layers)
@@ -812,6 +770,7 @@ fn parse_node_at(mut p: Parser) fails { ParseError } {
         } else {
             parse_generic_node_body(mut p)?
         }
+        p.depth -= 1
         skip_trivia(mut p)?
         if peek(p) != ';' { fail ParseError.Syntax { detail: "expected ; after node" } }
         p.pos += 1
@@ -852,6 +811,9 @@ fn parse_generic_node_body(mut p: Parser) fails { ParseError } {
             if peek(p) == '/' {
                 p.pos += 1
                 parse_generic_after_name(mut p, move "/", stmt_start)?
+            } else if peek(p) == '&' {
+                p.pos += 1
+                parse_generic_after_name(mut p, move "&", stmt_start)?
             } else {
                 fail ParseError.Syntax { detail: "unexpected byte" }
             }
@@ -863,7 +825,14 @@ fn parse_generic_node_body(mut p: Parser) fails { ParseError } {
 
 fn parse_generic_after_name(mut p: Parser, move name_in: str, stmt_start: u64) fails { ParseError } {
     let _ = stmt_start
-    let name = name_in
+    let name = if name_in == "&" {
+        // A reference node: '&' was already consumed; the label follows.
+        let n = parse_property_name(mut p)
+        if n.len() == 0 { fail ParseError.Syntax { detail: "empty reference node" } }
+        n
+    } else {
+        name_in
+    }
     skip_trivia(mut p)?
     while peek(p) == ':' {
         p.pos += 1
@@ -874,12 +843,14 @@ fn parse_generic_after_name(mut p: Parser, move name_in: str, stmt_start: u64) f
     }
     if peek(p) == '{' {
         p.pos += 1
+        enter_node(mut p)?
         if name == "keymap" && p.keymap_layers is .None {
             let layers = parse_keymap_body(mut p)?
             p.keymap_layers = .Some(layers)
         } else {
             parse_generic_node_body(mut p)?
         }
+        p.depth -= 1
         skip_trivia(mut p)?
         if peek(p) != ';' { fail ParseError.Syntax { detail: "expected ; after node" } }
         p.pos += 1
@@ -896,6 +867,7 @@ pub fn parse_devicetree(source: str) -> ParsedDoc fails { ParseError } {
         pos: 0u64
         directives: []
         keymap_layers: .None
+        depth: 0u64
     }
     // Top-level items (root nodes, include directives, `/dts-v1/;`, etc.).
     loop {
