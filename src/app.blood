@@ -425,22 +425,33 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
                             index += 1
                         }
                     })
+                    v.on_input(|move ev| {
+                        match move ev.kind {
+                            .Down { button: .Left, .. } => {
+                                // Coordinates are relative to the board content node,
+                                // so the painted key grid is hit directly no matter
+                                // how the enclosing scroll has moved.
+                                let xu = (ev.x - PAD) / unit
+                                let yu = (ev.y - PAD) / unit
+                                if PhysicalLayout.hit_test(ed.layout, xu, yu) is .Some(hit) {
+                                    .Send(Msg.KeyClick { index: hit })
+                                } else {
+                                    // Empty board content: keep board focus for keys.
+                                    .Send(Msg.FocusBoard)
+                                }
+                            }
+                            _ => .Pass
+                        }
+                    })
                 })
             })
             v.on_input(|move ev| {
-                let ex = ev.x
-                let ey = ev.y
                 let mods = ev.mods
                 match move ev.kind {
                     .Focus => .Send(Msg.FocusGained { target: FocusTarget.Board }),
                     .Down { button: .Left, .. } => {
-                        let xu = (ex - PAD) / unit
-                        let yu = (ey - PAD) / unit
-                        if PhysicalLayout.hit_test(ed.layout, xu, yu) is .Some(hit) {
-                            .Send(Msg.KeyClick { index: hit })
-                        } else {
-                            .Take
-                        }
+                        // Only reached for clicks outside the board content (zoomed out).
+                        .Take
                     }
                     .Key { key, .. } => {
                         if !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift {
