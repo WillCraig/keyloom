@@ -17,13 +17,13 @@ pub fn compute_version(major_minor: str, starting_patch: u64, count_c: u64, coun
 fn run_git(args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command("git")
     for a in args { std.sys.arg(mut cmd, a) }
-    let out = try { std.sys.Process.run(cmd)? } catch { _ => return .None }
+    let out = try { std.sys.Process.run(cmd)? } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => return .None }
     .Some(out.stdout.trim().clone())
 }
 
 fn first_parent_count(commit: str) -> Option<u64> needs { std.sys.Process } {
     let out = run_git(["rev-list", "--first-parent", "--count", commit.clone()])?
-    let parsed = std.num.parse_u64(out) catch { _ => return .None }
+    let parsed = std.num.parse_u64(out) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
     .Some(parsed)
 }
 
@@ -45,11 +45,11 @@ fn is_on_main_chain(commit: str, main_ref: str) -> Option<bool> needs { std.sys.
 pub fn resolve_version() -> Option<str> needs { std.sys.Process } {
     let count_b = first_parent_count(VERSION_BASELINE_COMMIT)?
     let main_ref = resolve_main_ref()
-    if is_on_main_chain("HEAD", main_ref.clone()) == .Some(true) {
+    if is_on_main_chain("HEAD", main_ref) == .Some(true) {
         let count_c = first_parent_count("HEAD")?
         return .Some(compute_version(VERSION_MAJOR_MINOR, VERSION_STARTING_PATCH, count_c, count_b))
     }
-    let base = run_git(["merge-base", "HEAD", main_ref.clone()])?
+    let base = run_git(["merge-base", "HEAD", main_ref])?
     let count_base = first_parent_count(base)?
     .Some(compute_version(VERSION_MAJOR_MINOR, VERSION_STARTING_PATCH, count_base + 1u64, count_b))
 }

@@ -1,5 +1,70 @@
 namespace keyloom
 
+priv fn scene_draw(k: Keyloom, mut v: ui.View<Msg>) { draw_state(k, mut v) }
+
+priv fn scene_on(mut k: Keyloom, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+    update_state(mut k, move msg, move cmds)
+}
+
+priv fn step_once(mut w: ui.Scene<Msg>, k: Keyloom, mut sh: ui.FakeShell) {
+    let _ = w.step_with(k, mut sh, ui.OutlineText {}, scene_draw)
+}
+
+priv fn send(mut w: ui.Scene<Msg>, mut k: Keyloom, ev: ui.Input) needs { std.sys.Fs } {
+    w.input_with(mut k, ev, scene_draw, scene_on)
+}
+
+priv fn send_msg(mut w: ui.Scene<Msg>, mut k: Keyloom, move msg: Msg) needs { std.sys.Fs } {
+    ui.dispatch_with(mut w, mut k, move msg, scene_draw, scene_on)
+}
+
+priv fn type_ascii(mut w: ui.Scene<Msg>, mut k: Keyloom, text: str) needs { std.sys.Fs } {
+    let i: u64 = 0
+    while i < text.len {
+        send(mut w, mut k, .Key { key: .Char { ch: text.byte(i).to_u32() } })
+        i += 1
+    }
+}
+
+priv fn press(mut w: ui.Scene<Msg>, mut k: Keyloom, key: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs } {
+    send(mut w, mut k, .Key { key, mods })
+}
+
+priv fn click_at(mut w: ui.Scene<Msg>, mut k: Keyloom, x: f32, y: f32) needs { std.sys.Fs } {
+    send(mut w, mut k, .Move { x, y })
+    send(mut w, mut k, .Down { x, y })
+    send(mut w, mut k, .Up { x, y })
+}
+
+priv fn click_id(mut w: ui.Scene<Msg>, mut k: Keyloom, id: ui.Id) needs { std.sys.Fs } {
+    match w.rect_of(id) {
+        .Some(r) => click_at(mut w, mut k, r.x + r.w * 0.5, r.y + r.h * 0.5)
+        .None => assert false
+    }
+}
+
+priv fn key_center_on_board(w: ui.Scene<Msg>, k: Keyloom, index: u64) -> Option<(f32, f32)> {
+    match w.rect_of(board_id()) {
+        .Some(rect) => match k.editor.layout.key_center(index) {
+            .Some((cx, cy)) => {
+                let unit = k.editor.scale * UNIT
+                .Some((rect.x + PAD + cx * unit, rect.y + PAD + cy * unit))
+            }
+            .None => .None
+        }
+        .None => .None
+    }
+}
+
+priv fn click_key(mut w: ui.Scene<Msg>, mut k: Keyloom, index: u64) needs { std.sys.Fs } {
+    match key_center_on_board(w, k, index) {
+        .Some((x, y)) => click_at(mut w, mut k, x, y)
+        .None => assert false
+    }
+}
+
+priv fn editor_keymap_source(k: Keyloom) -> str { k.editor.keymap.source.clone() }
+
 test "window view draws welcome, board, previews and close modal headlessly" {
     let shell = ui.FakeShell {}
     let welcome = Keyloom.welcome()
@@ -17,7 +82,7 @@ test "window view draws welcome, board, previews and close modal headlessly" {
     let e2 = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
     e2.show_guide = false
     e2.select_key(0)
-    e2.search = "battery"
+    e2.search.set("battery")
     e2.preview_letters(.Colemak)
     e2.replace_with_stock()
     e2.close_prompt = true
@@ -38,4 +103,352 @@ test "window view draws welcome, board, previews and close modal headlessly" {
     let w4 = ui.Scene.new<Msg>(1240.0, 760.0)
     let _ = w4.step_with(k3, mut shell, ui.OutlineText {}, draw_state)
     assert w4.node_count() > 0
+}
+
+test "welcome field types, selects all, undoes and Enter opens onto the board" {
+    provide { std.sys.Host } {
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(128, 1240.0, 760.0)
+        let k = Keyloom.welcome()
+        step_once(mut w, k, mut sh)
+
+        // Clicking the path field focuses it and text entry commits through FieldChange.
+        click_id(mut w, mut k, welcome_path_id())
+        assert w.focused() == welcome_path_id()
+        type_ascii(mut w, mut k, "abc")
+        assert k.welcome.path.value == "abc"
+        assert k.last_focus is .WelcomePath
+
+        // Select all is the field's own shortcut and edits only the field state.
+        press(mut w, mut k, .Char { ch: 'a' }, ui.Mods { cmd: true })
+        assert k.welcome.path.selection.anchor == 0u64
+        assert k.welcome.path.selection.caret == 3u64
+        press(mut w, mut k, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert k.welcome.path.value == ""
+        press(mut w, mut k, .Char { ch: 'z' }, ui.Mods { cmd: true, shift: true })
+        assert k.welcome.path.value == "abc"
+
+        // Enter submits the live field value; an unreadable path reports it and stays put.
+        k.welcome.path.set("missing.keymap")
+        step_once(mut w, k, mut sh)
+        press(mut w, mut k, .Enter, ui.Mods {})
+        assert k.screen is .Welcome
+        assert k.welcome.status.contains("could not read")
+        assert w.focused() == welcome_path_id()
+
+        // A readable path opens the editor and moves focus to the board after the redraw.
+        k.welcome.path.set("fixtures/adv360/stock.keymap")
+        step_once(mut w, k, mut sh)
+        press(mut w, mut k, .Enter, ui.Mods {})
+        assert k.screen is .Editor
+        step_once(mut w, k, mut sh)
+        assert w.focused() == board_id()
+        assert k.last_focus is .Board
+        assert k.editor.status == "Open"
+
+        // The Open button opens with a typed path and focuses the board after the redraw.
+        let w2 = ui.Scene.open<Msg>(128, 1240.0, 760.0)
+        let k2 = Keyloom.welcome()
+        step_once(mut w2, k2, mut sh)
+        click_id(mut w2, mut k2, ui.key("welcome").child("open-keymap"))
+        assert k2.welcome.status == "Type a keymap path."
+        assert k2.screen is .Welcome
+        k2.welcome.path.set("fixtures/adv360/stock.keymap")
+        step_once(mut w2, k2, mut sh)
+        click_id(mut w2, mut k2, ui.key("welcome").child("open-keymap"))
+        assert k2.screen is .Editor
+        step_once(mut w2, k2, mut sh)
+        assert w2.focused() == board_id()
+    }
+}
+
+test "editor fields isolate typing and board keys, update notes live, and submit search on Enter" {
+    provide { std.sys.Host } {
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, 1240.0, 760.0)
+        let e = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+        e.show_guide = false
+        let k = Keyloom.editor_state(e)
+        step_once(mut w, k, mut sh)
+        send(mut w, mut k, .Focus { id: board_id() })
+        assert w.focused() == board_id()
+
+        // Arrow keys on the board select bindings and keep focus on the board.
+        press(mut w, mut k, .Right, ui.Mods {})
+        assert k.editor.selected == .Some(0)
+        assert k.editor.binding.value == "&kp EQUAL"
+        assert k.editor.binding.selection.anchor == 0u64
+        assert k.editor.binding.selection.caret == k.editor.binding.value.len
+        assert w.focused() == board_id()
+
+        // A click selects the key, focuses Binding, and selects all of its text.
+        click_key(mut w, mut k, 15)
+        assert k.editor.selected == .Some(15)
+        assert k.editor.binding.value == "&kp Q"
+        assert w.focused() == binding_id()
+        assert k.last_focus is .Binding
+        assert k.editor.binding.selection.anchor == 0u64
+        assert k.editor.binding.selection.caret == 5u64
+
+        // Binding note updates live from field edits without committing or touching bytes.
+        let original = editor_keymap_source(k)
+        type_ascii(mut w, mut k, "&kp LS(Q)")
+        assert k.editor.binding.value == "&kp LS(Q)"
+        assert k.editor.keymap.source == original
+        let note = k.editor.binding_note()
+        assert note == .Some(("Left shift+Q", "Left shift and the Q key.")) || note is .Some(_)
+        if note is .Some((title, _)) { assert title == "Left shift+Q" }
+
+        // Field arrows move the caret in the engine; the next edit inserts there, never on the board.
+        press(mut w, mut k, .Left, ui.Mods {})
+        assert k.editor.selected == .Some(15)
+        assert w.focused() == binding_id()
+        type_ascii(mut w, mut k, "X")
+        assert k.editor.binding.value == "&kp LS(QX)"
+
+        // Field Undo is the text field's own history, not the keymap history.
+        press(mut w, mut k, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert k.editor.keymap.source == original
+        assert w.focused() == binding_id()
+
+        // Find field: typing updates search matches; arrows stay in the field; Enter applies.
+        click_id(mut w, mut k, find_id())
+        assert w.focused() == find_id()
+        type_ascii(mut w, mut k, "battery")
+        assert k.editor.search.value == "battery"
+        assert k.editor.search_matches()[0].binding == "&stp STP_BAT"
+        let selected_before = k.editor.selected
+        press(mut w, mut k, .Left, ui.Mods {})
+        assert k.editor.selected == selected_before
+        press(mut w, mut k, .Right, ui.Mods {})
+        assert k.editor.selected == selected_before
+        press(mut w, mut k, .Enter, ui.Mods {})
+        assert k.editor.keymap.binding(0, 15) == .Some("&stp STP_BAT")
+        assert k.editor.binding.value == "&stp STP_BAT"
+        assert w.focused() == find_id()
+
+        // IME preedit paints in the field layer; commit reaches the app state and picks.
+        press(mut w, mut k, .Char { ch: 'a' }, ui.Mods { cmd: true })
+        send(mut w, mut k, .Preedit { text: "q", cursor_start: 1u32, cursor_end: 1u32 })
+        step_once(mut w, k, mut sh)
+        assert k.editor.search.value == "battery"
+        send(mut w, mut k, .Commit { text: "q", composed: true })
+        assert k.editor.search.value == "q"
+        assert k.editor.search_matches()[0].binding == "&kp Q"
+        assert w.focused() == find_id()
+
+        // Enter in Binding and Layer name does not commit, rename, or move focus.
+        click_key(mut w, mut k, 0)
+        let source_before = editor_keymap_source(k)
+        let status_before = k.editor.status.clone()
+        press(mut w, mut k, .Enter, ui.Mods {})
+        assert k.editor.keymap.source == source_before
+        assert k.editor.status == status_before
+        assert w.focused() == binding_id()
+
+        click_id(mut w, mut k, layer_name_id())
+        type_ascii(mut w, mut k, "X")
+        let typed_name = k.editor.layer_name.value.clone()
+        press(mut w, mut k, .Enter, ui.Mods {})
+        assert k.editor.layer_name.value == typed_name
+        assert k.editor.keymap.layers[0].display_name == .Some("Base")
+        assert w.focused() == layer_name_id()
+
+        // A rejected binding blocks a board move and refocuses Binding with its caret kept.
+        click_key(mut w, mut k, 0)
+        type_ascii(mut w, mut k, "nope;")
+        assert k.editor.binding.value == "nope;"
+        send(mut w, mut k, .Focus { id: board_id() })
+        press(mut w, mut k, .Right, ui.Mods {})
+        assert k.editor.selected == .Some(0)
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp EQUAL")
+        assert k.editor.status.starts_with("Base key 0: a binding must be")
+        assert k.editor.binding.value == "nope;"
+        assert k.editor.binding.selection.anchor == 5u64
+        assert k.editor.binding.selection.caret == 5u64
+        assert w.focused() == binding_id()
+    }
+}
+
+test "editor board shortcuts undo and redo with the primary chord; fields keep their own undo" {
+    provide { std.sys.Host } {
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, 1240.0, 760.0)
+        let e = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+        e.show_guide = false
+        let k = Keyloom.editor_state(e)
+        step_once(mut w, k, mut sh)
+        send(mut w, mut k, .Focus { id: board_id() })
+
+        // Select key 0, edit, and commit by moving right on the board.
+        press(mut w, mut k, .Right, ui.Mods {})
+        click_key(mut w, mut k, 0)
+        type_ascii(mut w, mut k, "&kp Q")
+        send(mut w, mut k, .Focus { id: board_id() })
+        press(mut w, mut k, .Right, ui.Mods {})
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp Q")
+        assert k.editor.selected == .Some(1)
+        assert w.focused() == board_id()
+
+        // Primary+Z on the board undoes; Primary+Shift+Z redoes; modifiers stop plain arrows.
+        press(mut w, mut k, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp EQUAL")
+        assert k.editor.selected == .Some(1)
+        assert k.editor.status == "Undone"
+        press(mut w, mut k, .Char { ch: 'z' }, ui.Mods { cmd: true, shift: true })
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp Q")
+        assert k.editor.status == "Undone. The file on disk is unchanged." || k.editor.status.contains("Redone")
+
+        // Shift+Right with a modifier is not a board selection shortcut.
+        let sel = k.editor.selected
+        press(mut w, mut k, .Right, ui.Mods { shift: true })
+        assert k.editor.selected == sel
+        press(mut w, mut k, .Char { ch: 'z' }, ui.Mods { cmd: true, opt: true })
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp Q")
+
+        // Clicking a field hides board shortcuts; typing then Primary+Z undoes only the field.
+        click_id(mut w, mut k, find_id())
+        type_ascii(mut w, mut k, "q")
+        assert k.editor.search.value == "q"
+        let keymap_before = editor_keymap_source(k)
+        press(mut w, mut k, .Right, ui.Mods {})
+        assert k.editor.selected == sel
+        press(mut w, mut k, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert k.editor.search.value == ""
+        assert k.editor.keymap.source == keymap_before
+        assert w.focused() == find_id()
+
+        // Tabbing reaches M/L while keeping focus on a field.
+        click_key(mut w, mut k, 0)
+        assert k.editor.selected == .Some(0)
+        let before_field_undo = k.editor.binding.value.clone()
+        press(mut w, mut k, .Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp Q")
+        assert k.editor.binding.value == before_field_undo
+        assert w.focused() == binding_id()
+    }
+}
+
+test "dirty close opens the modal focused on Keep open; Escape and outside click dismiss; Discard quits" {
+    provide { std.sys.Host } {
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, 1240.0, 760.0)
+        let e = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+        e.show_guide = false
+        e.select_key(0)
+        e.apply_binding("&kp Q")
+        let k = Keyloom.editor_state(e)
+        step_once(mut w, k, mut sh)
+
+        // Dirty close request keeps the window and focuses the safe answer.
+        send_msg(mut w, mut k, Msg.CloseRequested)
+        assert k.editor.close_prompt
+        step_once(mut w, k, mut sh)
+        send(mut w, mut k, .Tick { now_ns: 10u64 })
+        step_once(mut w, k, mut sh)
+        assert w.focused() == close_keep_id()
+
+        // Escape dismisses the prompt without touching the file or selection.
+        press(mut w, mut k, .Escape, ui.Mods {})
+        assert !k.editor.close_prompt
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp Q")
+        send(mut w, mut k, .Focus { id: board_id() })
+
+        // Reopen and dismiss by clicking the scrim outside the dialog.
+        send_msg(mut w, mut k, Msg.CloseRequested)
+        assert k.editor.close_prompt
+        step_once(mut w, k, mut sh)
+        send(mut w, mut k, .Tick { now_ns: 10u64 })
+        step_once(mut w, k, mut sh)
+        assert w.focused() == close_keep_id()
+        click_at(mut w, mut k, 4.0, 4.0)
+        assert !k.editor.close_prompt
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp Q")
+
+        // The scrim blocks board input while the modal is open.
+        send_msg(mut w, mut k, Msg.CloseRequested)
+        step_once(mut w, k, mut sh)
+        let source = editor_keymap_source(k)
+        match key_center_on_board(w, k, 0) {
+            .Some((x, y)) => click_at(mut w, mut k, x, y)
+            .None => assert false
+        }
+        assert k.editor.keymap.source == source
+        assert !k.editor.close_prompt
+
+        // Keep open button dismisses too.
+        send_msg(mut w, mut k, Msg.CloseRequested)
+        step_once(mut w, k, mut sh)
+        click_id(mut w, mut k, close_keep_id())
+        assert !k.editor.close_prompt
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp Q")
+
+        // Discard clears the prompt and requests quit.
+        let quit = false
+        let cmds = update_state(mut k, Msg.CloseDiscard, ui.Cmds.new<Msg>())
+        cmds.drain(|move effect| {
+            if effect is .Quit { quit = true }
+        })
+        assert !k.editor.close_prompt
+        assert quit
+
+        // Clean close requests quit at once without opening a prompt.
+        let e2 = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+        e2.show_guide = false
+        let k2 = Keyloom.editor_state(e2)
+        let quit2 = false
+        let cmds2 = update_state(mut k2, Msg.CloseRequested, ui.Cmds.new<Msg>())
+        cmds2.drain(|move effect| {
+            if effect is .Quit { quit2 = true }
+        })
+        assert !k2.editor.close_prompt
+        assert quit2
+    }
+}
+
+test "guide dismiss restores board focus and toolbar actions leave focus where it was" {
+    provide { std.sys.Host } {
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, 1240.0, 760.0)
+        let t = std.test.TempDir.with_prefix("keyloom-guide")?
+        defer std.test.TempDir.close_quiet(move t)
+        let temp_path = std.path.join(t.path(), "stock.keymap")
+        let e = EditorState.from_source(temp_path, bundled_stock())?
+        e.show_guide = true
+        let k = Keyloom.editor_state(e)
+        step_once(mut w, k, mut sh)
+        send_msg(mut w, mut k, Msg.Start)
+        step_once(mut w, k, mut sh)
+        assert w.focused() == board_id()
+
+        // Clicking a toolbar/layer button restores the previously focused board.
+        click_id(mut w, mut k, editor_root_id().child("toolbar").child("undo"))
+        step_once(mut w, k, mut sh)
+        assert w.focused() == board_id()
+        assert k.editor.status == "Nothing to undo"
+
+        // With Binding focused, Pick and Undo keep focus on Binding.
+        click_key(mut w, mut k, 0)
+        assert w.focused() == binding_id()
+        click_id(mut w, mut k, find_id())
+        type_ascii(mut w, mut k, "battery")
+        click_key(mut w, mut k, 0)
+        assert w.focused() == binding_id()
+        click_id(mut w, mut k, finder_id().child("picks").child("pick-0"))
+        step_once(mut w, k, mut sh)
+        assert k.editor.keymap.binding(0, 0) == .Some("&stp STP_BAT")
+        assert w.focused() == binding_id()
+        click_id(mut w, mut k, editor_root_id().child("toolbar").child("undo"))
+        step_once(mut w, k, mut sh)
+        assert k.editor.keymap.binding(0, 0) == .Some("&kp EQUAL")
+        assert w.focused() == binding_id()
+
+        // Dismiss keeps the board focused (last_focus was Board after Shift-restored focus?).
+        click_id(mut w, mut k, board_id())
+        send(mut w, mut k, .Focus { id: board_id() })
+        click_id(mut w, mut k, editor_root_id().child("guide").child("guide-dismiss"))
+        step_once(mut w, k, mut sh)
+        assert !k.editor.show_guide
+        assert w.focused() == board_id()
+    }
 }

@@ -115,7 +115,7 @@ test "modifier row writes tap, sticky and hold-then-tap one binding at a time" {
     // missing key/index
     let f12 = KeymapFile.parse(source)?
     let before12 = f12.source.clone()
-    let bad = try { f12.apply_modifier(0, 9, ModifierSet.only(0), .Tap)?; false } catch { _ => true }
+    let bad = try { f12.apply_modifier(0, 9, ModifierSet.only(0), .Tap)?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
     assert bad
     assert f12.source == before12
 

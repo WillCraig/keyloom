@@ -50,9 +50,9 @@ pub struct ModifierSet {
 pub fn ModifierSet.new() -> ModifierSet { ModifierSet { bits: 0u8 } }
 
 pub fn ModifierSet.only(index: u64) -> ModifierSet {
-    let mods = ModifierSet.new()
-    mods.toggle(index)
-    mods
+    let indexes = Vec.new<u64>()
+    indexes.push(index)
+    ModifierSet.with(indexes)
 }
 
 pub fn ModifierSet.with(indexes: Vec<u64>) -> ModifierSet {

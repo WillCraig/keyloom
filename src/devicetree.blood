@@ -630,7 +630,6 @@ fn consume_property(
     if at_end(p) { fail ParseError.Syntax { detail: "missing property value" } }
     let value_start = p.pos
     let value_kind = ValueKind.Other
-    let cells = Vec.new<CellToken>()
     if peek(p) == '<' {
         let limit = p.src.len()
         p.pos += 1

@@ -152,7 +152,7 @@ fn push_catalog_rows(mut actions: Vec<KeyAction>) {
 }
 
 pub fn search_actions(query: str) -> Vec<KeyAction> {
-    let actions = actions()
+    let actions = catalog_actions()
     let q = std.text.lower(query.trim())
     if q.len() == 0 {
         let out = Vec.new<KeyAction>()
@@ -291,7 +291,7 @@ fn synthesized_action(binding: str) -> Option<KeyAction> {
         })
     } else if head == "&lt" {
         if rest.len() != 2 { return .None }
-        let layer = try { std.num.parse_u64(rest[0])? } catch { _ => return .None }
+        let layer = try { std.num.parse_u64(rest[0])? } catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
         if !plain_token(rest[1]) { return .None }
         let tap = human_key_name(rest[1])
         return .Some(KeyAction {

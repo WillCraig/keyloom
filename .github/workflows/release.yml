@@ -76,31 +76,21 @@ jobs:
             asset: linux-x86_64
           - os: macos-latest
             asset: macos-aarch64
-          - os: windows-latest
-            asset: windows-x86_64.exe
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.tag }}
           fetch-depth: 0
-      - name: Install Blood (Unix)
-        if: runner.os != 'Windows'
+      - name: Install Blood
         shell: bash
         run: |
           curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
           sh install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - name: Install Blood (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1 -OutFile install.ps1
-          pwsh -File install.ps1 -Version latest
-          echo "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-      - name: Linux desktop libraries
+      - name: Linux desktop libraries and wgpu-native
         if: runner.os == 'Linux'
         shell: bash
-        run: bash script/linux-gui-deps.sh --link-only
+        run: bash script/linux-gui-deps.sh
       - name: Build
         shell: bash
         run: |
@@ -108,27 +98,19 @@ jobs:
             export BLOOD_CC="${{ github.workspace }}/script/blood-cc.sh"
           fi
           blood pkg fetch
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            blood build keyloom.main -o keyloom.exe
-          else
-            blood build keyloom.main -o keyloom
-          fi
+          blood build keyloom.main -o keyloom
       - name: Verify built binary reports the tag version
         shell: bash
         run: |
-          BIN="keyloom"
-          if [ "${{ runner.os }}" = "Windows" ]; then BIN="keyloom.exe"; fi
-          "./$BIN" --version | grep -F "${{ needs.resolve.outputs.version }}"
+          ./keyloom --version | grep -F "${{ needs.resolve.outputs.version }}"
       - name: Run the built binary
         shell: bash
         run: |
-          BIN="keyloom"
-          if [ "${{ runner.os }}" = "Windows" ]; then BIN="keyloom.exe"; fi
-          "./$BIN" validate fixtures/adv360/stock.keymap
+          ./keyloom validate fixtures/adv360/stock.keymap
       - uses: actions/upload-artifact@v7
         with:
           name: keyloom-${{ needs.resolve.outputs.version }}-${{ matrix.asset }}
-          path: ${{ matrix.asset == 'windows-x86_64.exe' && 'keyloom.exe' || 'keyloom' }}
+          path: keyloom
           if-no-files-found: error
 
   publish:

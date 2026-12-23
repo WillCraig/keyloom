@@ -1,9 +1,23 @@
 namespace keyloom
 
+@derive(Copy, Eq)
+pub enum FieldId {
+    WelcomePath
+    LayerName
+    ReplacePath
+    Search
+    Binding
+}
+
 enum Msg {
     Noop
-    WelcomePathChanged { value: str }
+    Start
+    FocusBoard
+    FocusCloseKeep
+    FieldEdited { field: FieldId, change: ui.FieldChange }
+    FocusGained { target: FocusTarget }
     WelcomeOpen
+    WelcomeSubmit
     KeyClick { index: u64 }
     BoardLeft
     BoardRight
@@ -17,13 +31,11 @@ enum Msg {
     CloseKeep
     CloseDiscard
     LayerSelect { index: u64 }
-    LayerNameChanged { value: str }
     LayerRename
     LayerFill { index: u64 }
     ClearTrans
     ClearNone
-    BindingChanged { value: str }
-    SearchChanged { value: str }
+    SearchSubmit
     ApplyFirst
     Pick { index: u64 }
     ModToggle { index: u64 }
@@ -38,7 +50,6 @@ enum Msg {
     QuickTrans
     PreviewCancel
     PreviewApply
-    ReplacePathChanged { value: str }
     ReplaceFromPath
     ReplaceStock
     ReplaceReload
@@ -116,6 +127,71 @@ fn field_spec(width: f32, input_sid: ui.StyleId) -> ui.FieldSpec {
     ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: 32.0 }, font: .Some(small_font()), style: input_sid }
 }
 
+fn welcome_path_id() -> ui.Id { ui.key("welcome").child("welcome-path") }
+fn editor_root_id() -> ui.Id { ui.key("root").child("editor-root") }
+fn board_id() -> ui.Id { editor_root_id().child("board-area") }
+fn finder_id() -> ui.Id { editor_root_id().child("finder") }
+fn find_id() -> ui.Id { finder_id().child("find-row").child("find-key") }
+fn binding_id() -> ui.Id { finder_id().child("binding-row").child("binding") }
+fn layer_name_id() -> ui.Id { editor_root_id().child("layer-actions").child("layer-name") }
+fn replace_path_id() -> ui.Id { editor_root_id().child("replace-actions").child("replace-path") }
+fn close_keep_id() -> ui.Id {
+    ui.key("root").child("close-scrim").child("close-prompt").child("close-buttons").child("close-keep")
+}
+
+fn field_id(field: FieldId) -> ui.Id {
+    match field {
+        .WelcomePath => welcome_path_id()
+        .LayerName => layer_name_id()
+        .ReplacePath => replace_path_id()
+        .Search => find_id()
+        .Binding => binding_id()
+    }
+}
+
+fn focus_target_id(k: Keyloom, target: FocusTarget) -> Option<ui.Id> {
+    match target {
+        .None => .None
+        .Board => if k.screen is .Editor { .Some(board_id()) } else { .None }
+        .WelcomePath => if k.screen is .Welcome { .Some(welcome_path_id()) } else { .Some(board_id()) }
+        .LayerName | .ReplacePath | .Search | .Binding => if k.screen is .Editor {
+            match target {
+                .LayerName => .Some(layer_name_id())
+                .ReplacePath => .Some(replace_path_id())
+                .Search => .Some(find_id())
+                .Binding => .Some(binding_id())
+                _ => .None
+            }
+        } else {
+            .None
+        }
+    }
+}
+
+fn apply_last_focus(k: Keyloom, mut cmds: ui.Cmds<Msg>) {
+    if focus_target_id(k, k.last_focus) is .Some(id) { cmds.focus(id) }
+}
+
+fn field_input_last(mut v: ui.View<Msg>, field: FieldId) {
+    v.on_input(|move ev| {
+        match move ev.kind {
+            .Focus => .Send(Msg.FocusGained { target: match field {
+                .WelcomePath => FocusTarget.WelcomePath
+                .LayerName => FocusTarget.LayerName
+                .ReplacePath => FocusTarget.ReplacePath
+                .Search => FocusTarget.Search
+                .Binding => FocusTarget.Binding
+            } }),
+            _ => .Pass
+        }
+    })
+}
+
+fn rotated_point(cx: f32, cy: f32, dx: f32, dy: f32, radians: f32) -> (f32, f32) {
+    let (s, c) = std.f32.sin_cos(radians)
+    (cx + c * dx - s * dy, cy + s * dx + c * dy)
+}
+
 pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
     let text_sid = v.style(base_text_style())
     let muted_sid = v.style(ui.Style { color: .Some(c_ink_muted()), font: small_font() })
@@ -137,7 +213,9 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
     if s.screen is .Welcome {
         v.col("welcome", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0), style: canvas_sid }, |mut v| {
             v.text("welcome-heading", "Open a keymap", text_sid)
-            v.field("welcome-path", "Keymap path", s.welcome.path, field_spec(520.0, input_sid), |move value| Msg.WelcomePathChanged { value })
+            v.text_field("welcome-path", "Keymap path", s.welcome.path, field_spec(520.0, input_sid), |move change| Msg.FieldEdited { field: .WelcomePath, change: move change })
+            v.on_key(.Enter, ui.Mods {}, Msg.WelcomeSubmit)
+            field_input_last(mut v, .WelcomePath)
             v.button_styled("open-keymap", "Open", button_sid, Msg.WelcomeOpen)
             v.text("welcome-status", s.welcome.status, text_sid)
         })
@@ -187,7 +265,8 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
 
             // Layer actions
             v.row("layer-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0), style: bar_sid }, |mut v| {
-                v.field("layer-name", "Layer name", ed.layer_name, field_spec(160.0, input_sid), |move value| Msg.LayerNameChanged { value })
+                v.text_field("layer-name", "Layer name", ed.layer_name, field_spec(160.0, input_sid), |move change| Msg.FieldEdited { field: .LayerName, change: move change })
+                field_input_last(mut v, .LayerName)
                 v.button_styled("layer-rename", "Rename", button_sid, Msg.LayerRename)
                 if ed.layer < ed.keymap.layers.len() && ed.keymap.layers[ed.layer].spans.len() == 0u64 {
                     let index: u64 = 0
@@ -222,7 +301,8 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
 
             // Replace actions
             v.row("replace-actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0), style: bar_sid }, |mut v| {
-                v.field("replace-path", "Replace from path", ed.replace_path, field_spec(320.0, input_sid), |move value| Msg.ReplacePathChanged { value })
+                v.text_field("replace-path", "Replace from path", ed.replace_path, field_spec(360.0, input_sid), |move change| Msg.FieldEdited { field: .ReplacePath, change: move change })
+                field_input_last(mut v, .ReplacePath)
                 v.button_styled("replace-from", "Replace from…", button_sid, Msg.ReplaceFromPath)
                 v.button_styled("replace-stock", "Restore bundled V3.0 stock", button_sid, Msg.ReplaceStock)
                 v.button_styled("replace-reload", "Reload from disk", button_sid, Msg.ReplaceReload)
@@ -279,75 +359,112 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
             let (extent_w, extent_h) = ed.layout.extent()
             let board_w = extent_w * unit + PAD * 2.0
             let board_h = extent_h * unit + PAD * 2.0
-            v.scroll("board", ui.Box { w: .Fill, h: .Fill, style: canvas_sid }, |mut v| {
-                v.stack("board-inner", ui.Box { w: .Fixed { pt: board_w }, h: .Fixed { pt: board_h } }, |mut v| {
-                    let index: u64 = 0
-                    while index < ed.layout.len() {
-                        if ed.layout.key_center(index) is .Some((cx, cy)) {
-                            let key = ed.layout.keys[index]
-                            let (label, plain) = ed.keyword_for(index)
-                            let _ = plain
-                            let chosen = ed.selected == .Some(index)
-                            let width = key.w * unit - GAP
-                            let height = key.h * unit - GAP
-                            if width > 0.0 && height > 0.0 {
-                                let left = PAD + cx * unit - width / 2.0
-                                let top = PAD + cy * unit - height / 2.0
-                                let _ = v.paint_rect(ui.PaintRect {
-                                    at: ui.Rect.new(left, top, width, height)
-                                    fill: if chosen { c_key_chosen() } else { c_key() }
-                                    radius: 6.0
-                                    border_w: 1.0
-                                    border_color: if chosen { c_accent() } else { c_key_edge() }
-                                })
-                                if label.len() > 0 {
-                                    let _ = v.paint_text(label, ui.PaintText {
-                                        at: ui.Rect.new(left + 2.0, top + height / 2.0 - 8.0, width - 4.0, 16.0)
-                                        color: c_ink()
-                                        font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
-                                    })
+            v.col("board-area", ui.Box { w: .Fill, h: .Fill, style: canvas_sid }, |mut v| {
+                v.scroll("board", ui.Box { w: .Fill, h: .Fill, style: canvas_sid }, |mut v| {
+                    v.stack("board-inner", ui.Box { w: .Fixed { pt: board_w }, h: .Fixed { pt: board_h } }, |mut v| {
+                        let index: u64 = 0
+                        while index < ed.layout.len() {
+                            if ed.layout.key_center(index) is .Some((cx, cy)) {
+                                let key = ed.layout.keys[index]
+                                let (label, plain) = ed.keyword_for(index)
+                                let _ = plain
+                                let chosen = ed.selected == .Some(index)
+                                let width = key.w * unit - GAP
+                                let height = key.h * unit - GAP
+                                if width > 0.0 && height > 0.0 {
+                                    let center_x = PAD + cx * unit
+                                    let center_y = PAD + cy * unit
+                                    let left = center_x - width / 2.0
+                                    let top = center_y - height / 2.0
+                                    if key.rotation_deg != 0.0 {
+                                        let radians = key.rotation_deg * (std.f32.PI / 180.0)
+                                        let outer = [
+                                            rotated_point(center_x, center_y, -width / 2.0, -height / 2.0, radians),
+                                            rotated_point(center_x, center_y, width / 2.0, -height / 2.0, radians),
+                                            rotated_point(center_x, center_y, width / 2.0, height / 2.0, radians),
+                                            rotated_point(center_x, center_y, -width / 2.0, height / 2.0, radians)
+                                        ]
+                                        let inner = [
+                                            rotated_point(center_x, center_y, -width / 2.0 + 1.0, -height / 2.0 + 1.0, radians),
+                                            rotated_point(center_x, center_y, width / 2.0 - 1.0, -height / 2.0 + 1.0, radians),
+                                            rotated_point(center_x, center_y, width / 2.0 - 1.0, height / 2.0 - 1.0, radians),
+                                            rotated_point(center_x, center_y, -width / 2.0 + 1.0, height / 2.0 - 1.0, radians)
+                                        ]
+                                        let border = if chosen { c_accent() } else { c_key_edge() }
+                                        let fill = if chosen { c_key_chosen() } else { c_key() }
+                                        let no_clip = ui.engine.NO_CLIP
+                                        let _ = v.tri(ui.engine.tri_solid(outer[0].0, outer[0].1, outer[1].0, outer[1].1, outer[2].0, outer[2].1, border, 1.0, no_clip, 0u32))
+                                        let _ = v.tri(ui.engine.tri_solid(outer[0].0, outer[0].1, outer[2].0, outer[2].1, outer[3].0, outer[3].1, border, 1.0, no_clip, 0u32))
+                                        let _ = v.tri(ui.engine.tri_solid(inner[0].0, inner[0].1, inner[1].0, inner[1].1, inner[2].0, inner[2].1, fill, 1.0, no_clip, 0u32))
+                                        let _ = v.tri(ui.engine.tri_solid(inner[0].0, inner[0].1, inner[2].0, inner[2].1, inner[3].0, inner[3].1, fill, 1.0, no_clip, 0u32))
+                                        if label.len() > 0 {
+                                            let _ = v.paint_text(label, ui.PaintText {
+                                                at: ui.Rect.new(left + 2.0, center_y - 8.0, width - 4.0, 16.0)
+                                                color: c_ink()
+                                                font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+                                            })
+                                        }
+                                    } else {
+                                        let _ = v.paint_rect(ui.PaintRect {
+                                            at: ui.Rect.new(left, top, width, height)
+                                            fill: if chosen { c_key_chosen() } else { c_key() }
+                                            radius: 6.0
+                                            border_w: 1.0
+                                            border_color: if chosen { c_accent() } else { c_key_edge() }
+                                        })
+                                        if label.len() > 0 {
+                                            let _ = v.paint_text(label, ui.PaintText {
+                                                at: ui.Rect.new(left + 2.0, center_y - 8.0, width - 4.0, 16.0)
+                                                color: c_ink()
+                                                font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+                                            })
+                                        }
+                                    }
                                 }
                             }
+                            index += 1
                         }
-                        index += 1
-                    }
+                    })
                 })
-                v.on_input(|move ev| {
-                    let ex = ev.x
-                    let ey = ev.y
-                    let mods = ev.mods
-                    match move ev.kind {
-                        .Down { button: .Left, .. } => {
-                            let xu = (ex - PAD) / unit
-                            let yu = (ey - PAD) / unit
-                            if PhysicalLayout.hit_test(ed.layout, xu, yu) is .Some(hit) {
-                                .Send(Msg.KeyClick { index: hit })
-                            } else {
-                                .Take
-                            }
+            })
+            v.on_input(|move ev| {
+                let ex = ev.x
+                let ey = ev.y
+                let mods = ev.mods
+                match move ev.kind {
+                    .Focus => .Send(Msg.FocusGained { target: FocusTarget.Board }),
+                    .Down { button: .Left, .. } => {
+                        let xu = (ex - PAD) / unit
+                        let yu = (ey - PAD) / unit
+                        if PhysicalLayout.hit_test(ed.layout, xu, yu) is .Some(hit) {
+                            .Send(Msg.KeyClick { index: hit })
+                        } else {
+                            .Take
                         }
-                        .Key { key, .. } => {
-                            if !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift {
-                                if key is .Left { return .Send(Msg.BoardLeft) }
-                                if key is .Right { return .Send(Msg.BoardRight) }
-                            }
-                            if key is .Char { ch } {
-                                if (ch == 'z' || ch == 'Z') && (mods.cmd || mods.ctrl) && !mods.opt {
-                                    if mods.shift { return .Send(Msg.Redo) } else { return .Send(Msg.Undo) }
-                                }
-                            }
-                            .Pass
-                        }
-                        _ => .Pass
                     }
-                })
+                    .Key { key, .. } => {
+                        if !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift {
+                            if key is .Left { return .Send(Msg.BoardLeft) }
+                            if key is .Right { return .Send(Msg.BoardRight) }
+                        }
+                        if key is .Char { ch } {
+                            if (ch == 'z' || ch == 'Z') && mods.cmd && !mods.opt {
+                                if mods.shift { return .Send(Msg.Redo) } else { return .Send(Msg.Undo) }
+                            }
+                        }
+                        .Pass
+                    }
+                    _ => .Pass
+                }
             })
 
             // Finder, picks, modifiers and Binding field
             v.col("finder", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0), style: bar_sid }, |mut v| {
                 v.row("find-row", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
                     v.text("find-label", "Find", text_sid)
-                    v.field("find-key", "Search keys", ed.search, field_spec(280.0, input_sid), |move value| Msg.SearchChanged { value })
+                    v.text_field("find-key", "Search keys", ed.search, field_spec(280.0, input_sid), |move change| Msg.FieldEdited { field: .Search, change: move change })
+                    v.on_key(.Enter, ui.Mods {}, Msg.SearchSubmit)
+                    field_input_last(mut v, .Search)
                     v.button_styled("find-apply-first", "Use first", button_sid, Msg.ApplyFirst)
                     v.text("hint", HINT, muted_sid)
                 })
@@ -376,7 +493,8 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
                 })
                 v.row("binding-row", ui.Box { h: .Hug, gap: 12.0, align: .Center }, |mut v| {
                     v.text("binding-label", "Binding", text_sid)
-                    v.field("binding", "Binding", ed.binding, field_spec(360.0, input_sid), |move value| Msg.BindingChanged { value })
+                    v.text_field("binding", "Binding", ed.binding, field_spec(360.0, input_sid), |move change| Msg.FieldEdited { field: .Binding, change: move change })
+                    field_input_last(mut v, .Binding)
                     if ed.binding_note() is .Some(note) {
                         v.text("binding-name", note.0, text_sid)
                         v.text("binding-detail", note.1, muted_sid)
@@ -387,7 +505,10 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
 
         if ed.close_prompt {
             v.col("close-scrim", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: scrim_sid }, |mut v| {
+                v.on_click(Msg.CloseKeep)
+                v.key(.Escape, ui.Mods {}, Msg.CloseKeep)
                 v.col("close-prompt", ui.Box { w: .Fixed { pt: 360.0 }, h: .Hug, gap: 12.0, style: dialog_sid }, |mut v| {
+                    v.describe_dialog()
                     v.text("close-title", "Discard unsaved keymap bytes?", title_sid)
                     v.text("close-body", DISK_UNCHANGED, muted_sid)
                     v.row("close-buttons", ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
@@ -400,59 +521,214 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
     })
 }
 
-fn update_state(mut k: Keyloom, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+fn update_state(mut k: Keyloom, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
     match move msg {
         .Noop => {}
-        .WelcomePathChanged { value } => { k.welcome.path = move value }
+        .Start => {
+            if k.screen is .Editor {
+                k.last_focus = .Board
+                cmds.focus(board_id())
+            }
+        }
+        .FocusBoard => {
+            if k.screen is .Editor && !k.editor.close_prompt { cmds.focus(board_id()) }
+        }
+        .FocusCloseKeep => {
+            if k.editor.close_prompt { cmds.focus(close_keep_id()) }
+        }
+        .FieldEdited { field, change } => {
+            let _ = match field {
+                .WelcomePath => k.welcome.path.apply_change(change)
+                .LayerName => k.editor.layer_name.apply_change(change)
+                .ReplacePath => k.editor.replace_path.apply_change(change)
+                .Search => k.editor.search.apply_change(change)
+                .Binding => k.editor.binding.apply_change(change)
+            }
+        }
+        .FocusGained { target } => { k.last_focus = target }
         .WelcomeOpen => {
-            let _ = k.welcome_open_typed()
+            if k.welcome_open_typed() is .Some(_) {
+                k.last_focus = .Board
+                cmds.focus(board_id())
+                cmds.after(std.time.millis(0), Msg.FocusBoard)
+            }
         }
-        .KeyClick { index } => { let _ = k.editor.select_key(index) }
-        .BoardLeft => { let _ = k.editor.move_selection(false) }
-        .BoardRight => { let _ = k.editor.move_selection(true) }
-        .Undo => k.editor.undo()
-        .Redo => k.editor.redo()
-        .Save => k.editor.save()
-        .ZoomOut => k.editor.zoom_by(1.0 / ZOOM_STEP)
-        .ZoomIn => k.editor.zoom_by(ZOOM_STEP)
+        .WelcomeSubmit => {
+            if k.welcome.path.marked_line.len == 0u64 {
+                if k.welcome_open_typed() is .Some(_) {
+                    k.last_focus = .Board
+                    cmds.focus(board_id())
+                    cmds.after(std.time.millis(0), Msg.FocusBoard)
+                }
+            }
+        }
+        .KeyClick { index } => {
+            let target = k.editor.select_key(index)
+            if target is .Some(_) {
+                k.last_focus = .Binding
+                cmds.focus(binding_id())
+            }
+        }
+        .BoardLeft => {
+            let target = k.editor.move_selection(false)
+            if target is .Some("binding") {
+                k.last_focus = .Binding
+                cmds.focus(binding_id())
+            } else {
+                k.last_focus = .Board
+                cmds.focus(board_id())
+            }
+        }
+        .BoardRight => {
+            let target = k.editor.move_selection(true)
+            if target is .Some("binding") {
+                k.last_focus = .Binding
+                cmds.focus(binding_id())
+            } else {
+                k.last_focus = .Board
+                cmds.focus(board_id())
+            }
+        }
+        .Undo => {
+            k.editor.undo()
+            apply_last_focus(k, mut cmds)
+        }
+        .Redo => {
+            k.editor.redo()
+            apply_last_focus(k, mut cmds)
+        }
+        .Save => {
+            k.editor.save()
+            apply_last_focus(k, mut cmds)
+        }
+        .ZoomOut => {
+            k.editor.zoom_by(1.0 / ZOOM_STEP)
+            apply_last_focus(k, mut cmds)
+        }
+        .ZoomIn => {
+            k.editor.zoom_by(ZOOM_STEP)
+            apply_last_focus(k, mut cmds)
+        }
         .CloseClick | .CloseRequested => {
-            if k.editor.request_close() { cmds.quit() }
+            if k.editor.request_close() {
+                cmds.quit()
+            } else {
+                cmds.after(std.time.millis(0), Msg.FocusCloseKeep)
+            }
         }
-        .CloseKeep => k.editor.keep_open()
+        .CloseKeep => {
+            k.editor.keep_open()
+            apply_last_focus(k, mut cmds)
+        }
         .CloseDiscard => {
             k.editor.close_prompt = false
             cmds.quit()
         }
-        .LayerSelect { index } => { let _ = k.editor.select_layer(index) }
-        .LayerNameChanged { value } => { k.editor.layer_name = move value }
-        .LayerRename => k.editor.apply_rename()
-        .LayerFill { index } => k.editor.apply_fill(index)
-        .ClearTrans => k.editor.apply_clear(.Trans)
-        .ClearNone => k.editor.apply_clear(.None)
-        .BindingChanged { value } => { k.editor.binding = move value }
-        .SearchChanged { value } => { k.editor.search = move value }
-        .ApplyFirst => k.editor.apply_first()
-        .Pick { index } => k.editor.apply_pick(index)
-        .ModToggle { index } => k.editor.toggle_modifier(index)
-        .StyleTap => k.editor.apply_style(.Tap)
-        .StyleSticky => k.editor.apply_style(.Sticky)
-        .StyleHold => k.editor.apply_style(.HoldTap)
-        .QuickQwerty => k.editor.preview_letters(.Qwerty)
-        .QuickDvorak => k.editor.preview_letters(.Dvorak)
-        .QuickColemak => k.editor.preview_letters(.Colemak)
-        .QuickAltGui => k.editor.preview_alt_gui()
-        .QuickFn => k.editor.preview_function_row()
-        .QuickTrans => k.editor.preview_transparent()
-        .PreviewCancel => k.editor.cancel_preview()
-        .PreviewApply => k.editor.apply_preview()
-        .ReplacePathChanged { value } => { k.editor.replace_path = move value }
-        .ReplaceFromPath => k.editor.begin_replace_from_path()
-        .ReplaceStock => k.editor.replace_with_stock()
-        .ReplaceReload => k.editor.reload_from_disk()
-        .ReplaceCancel => k.editor.cancel_replace()
-        .ReplaceApply => k.editor.apply_replace()
-        .GuideDismiss => k.editor.dismiss_guide()
+        .LayerSelect { index } => {
+            let _ = k.editor.select_layer(index)
+            apply_last_focus(k, mut cmds)
+        }
+        .LayerRename => {
+            k.editor.apply_rename()
+            apply_last_focus(k, mut cmds)
+        }
+        .LayerFill { index } => {
+            k.editor.apply_fill(index)
+            apply_last_focus(k, mut cmds)
+        }
+        .ClearTrans => {
+            k.editor.apply_clear(.Trans)
+            apply_last_focus(k, mut cmds)
+        }
+        .ClearNone => {
+            k.editor.apply_clear(.None)
+            apply_last_focus(k, mut cmds)
+        }
+        .SearchSubmit => {
+            if k.editor.search.marked_line.len == 0u64 { k.editor.apply_first() }
+        }
+        .ApplyFirst => {
+            k.editor.apply_first()
+            apply_last_focus(k, mut cmds)
+        }
+        .Pick { index } => {
+            k.editor.apply_pick(index)
+            apply_last_focus(k, mut cmds)
+        }
+        .ModToggle { index } => {
+            k.editor.toggle_modifier(index)
+            apply_last_focus(k, mut cmds)
+        }
+        .StyleTap => {
+            k.editor.apply_style(.Tap)
+            apply_last_focus(k, mut cmds)
+        }
+        .StyleSticky => {
+            k.editor.apply_style(.Sticky)
+            apply_last_focus(k, mut cmds)
+        }
+        .StyleHold => {
+            k.editor.apply_style(.HoldTap)
+            apply_last_focus(k, mut cmds)
+        }
+        .QuickQwerty => {
+            k.editor.preview_letters(.Qwerty)
+            apply_last_focus(k, mut cmds)
+        }
+        .QuickDvorak => {
+            k.editor.preview_letters(.Dvorak)
+            apply_last_focus(k, mut cmds)
+        }
+        .QuickColemak => {
+            k.editor.preview_letters(.Colemak)
+            apply_last_focus(k, mut cmds)
+        }
+        .QuickAltGui => {
+            k.editor.preview_alt_gui()
+            apply_last_focus(k, mut cmds)
+        }
+        .QuickFn => {
+            k.editor.preview_function_row()
+            apply_last_focus(k, mut cmds)
+        }
+        .QuickTrans => {
+            k.editor.preview_transparent()
+            apply_last_focus(k, mut cmds)
+        }
+        .PreviewCancel => {
+            k.editor.cancel_preview()
+            apply_last_focus(k, mut cmds)
+        }
+        .PreviewApply => {
+            k.editor.apply_preview()
+            apply_last_focus(k, mut cmds)
+        }
+        .ReplaceFromPath => {
+            k.editor.begin_replace_from_path()
+            apply_last_focus(k, mut cmds)
+        }
+        .ReplaceStock => {
+            k.editor.replace_with_stock()
+            apply_last_focus(k, mut cmds)
+        }
+        .ReplaceReload => {
+            k.editor.reload_from_disk()
+            apply_last_focus(k, mut cmds)
+        }
+        .ReplaceCancel => {
+            k.editor.cancel_replace()
+            apply_last_focus(k, mut cmds)
+        }
+        .ReplaceApply => {
+            k.editor.apply_replace()
+            apply_last_focus(k, mut cmds)
+        }
+        .GuideDismiss => {
+            k.editor.dismiss_guide()
+            apply_last_focus(k, mut cmds)
+        }
     }
+    cmds
 }
 
 pub fn run_window(move k: Keyloom) -> u8 needs { ui.WindowHost, std.sys.Fs } {
@@ -460,6 +736,7 @@ pub fn run_window(move k: Keyloom) -> u8 needs { ui.WindowHost, std.sys.Fs } {
     defer r.close()
     let s = move k
     let opened = false
+    let started = false
     let clean = true
     defer { if !clean { r.abort_turn() } }
     while !r.should_exit() {
@@ -497,13 +774,22 @@ pub fn run_window(move k: Keyloom) -> u8 needs { ui.WindowHost, std.sys.Fs } {
                 }
                 .On { slot, msg } => {
                     let sink = r.begin_on_any(slot)
-                    update_state(mut s, move msg, mut sink)
+                    let sink = update_state(mut s, move msg, move sink)
                     pump = r.end_on_any(slot, move sink)
                 }
                 .ShellChange { .. } => {
                     pump = .Done
                 }
             }
+        }
+        if !started {
+            started = true
+            let _ = r.send(mut s, ui.app.MAIN, Msg.Start, |mut st, move msg, mut cmds| {
+                if msg is .Start && st.screen is .Editor {
+                    st.last_focus = .Board
+                    cmds.focus(board_id())
+                }
+            })
         }
         clean = true
     }

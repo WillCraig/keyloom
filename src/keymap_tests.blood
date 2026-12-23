@@ -48,19 +48,19 @@ test "rejected bindings and unstable splices keep the bytes" {
     let source = "/ { keymap { base { bindings = < &kp A &kp B >; }; }; };"
     let file = KeymapFile.parse(source)?
     let before = file.source.clone()
-    let bad = try { file.replace_binding(0, 0, "")?; false } catch { _ => true }
+    let bad = try { file.replace_binding(0, 0, "")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
     assert bad
     assert file.source == before
-    assert try { file.replace_binding(0, 0, "")?; false } catch { _ => true }
-    assert try { file.replace_binding(0, 0, "&mo")?; false } catch { _ => true }
-    assert try { file.replace_binding(0, 0, "&bt BT_SEL")?; false } catch { _ => true }
-    assert try { file.replace_binding(0, 0, "&bt BT_CLR 0")?; false } catch { _ => true }
-    assert try { file.replace_binding(0, 0, "&kp A; &kp Z")?; false } catch { _ => true }
-    assert try { file.replace_binding(1, 0, "")?; false } catch { _ => true }
-    assert try { file.replace_binding(0, 9, "not a binding")?; false } catch { _ => true }
+    assert try { file.replace_binding(0, 0, "")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
+    assert try { file.replace_binding(0, 0, "&mo")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
+    assert try { file.replace_binding(0, 0, "&bt BT_SEL")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
+    assert try { file.replace_binding(0, 0, "&bt BT_CLR 0")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
+    assert try { file.replace_binding(0, 0, "&kp A; &kp Z")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
+    assert try { file.replace_binding(1, 0, "")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
+    assert try { file.replace_binding(0, 9, "not a binding")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
     assert file.source == before
     // unknown behavior arity is permissive, but a splice that adds a binding is unstable
-    assert try { file.replace_binding(0, 0, "&custom Q &kp R")?; false } catch { _ => true }
+    assert try { file.replace_binding(0, 0, "&custom Q &kp R")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
     assert file.source == before
     // comments inside a binding stay inside its span
     let commented = "/ { keymap { base { bindings = < &kp /* why */ A &kp B >; }; }; };"
@@ -95,10 +95,10 @@ test "fill rename clear keep bytes outside the layer and do not add nodes" {
         assert file.layers[4].name == "extra1"
         assert file.layers[4].spans.len() == 76
         let renamed = file.source.clone()
-        let bad = try { file.rename_layer(4, "bad\"name")?; false } catch { _ => true }
+        let bad = try { file.rename_layer(4, "bad\"name")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
         assert bad
         assert file.source == renamed
-        assert try { file.rename_layer(4, "   ")?; false } catch { _ => true }
+        assert try { file.rename_layer(4, "   ")?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
         assert file.source == renamed
 
         let cleared = file.clear_layer(4, .Trans)?
@@ -117,9 +117,9 @@ test "fill rename clear keep bytes outside the layer and do not add nodes" {
             i += 1
         }
         // active layer cannot be filled; missing layer is out of range
-        assert try { file.fill_layer(0, 1)?; false } catch { _ => true }
-        assert try { file.fill_layer(9, 0)?; false } catch { _ => true }
-        assert try { file.clear_layer(5, .None)?; false } catch { _ => true }
+        assert try { file.fill_layer(0, 1)?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
+        assert try { file.fill_layer(9, 0)?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
+        assert try { file.clear_layer(5, .None)?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
     }
 }
 
@@ -160,7 +160,7 @@ test "replace_bindings writes many keys atomically or none" {
     let bad = Vec.new<BindingEdit>()
     bad.push(BindingEdit { index: 0, text: "&kp Z" })
     bad.push(BindingEdit { index: 1, text: "&mo" })
-    assert try { file.replace_bindings(0, bad)?; false } catch { _ => true }
+    assert try { file.replace_bindings(0, bad)?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
     assert file.source == before
 }
 
@@ -175,7 +175,7 @@ test "truncated and arbitrary bytes never escape the parser" {
                 let parsed: Option<KeymapFile> = try {
                     Option.Some(KeymapFile.parse_bytes(prefix)?)
                 } catch {
-                    _ => Option.None
+                    ParseError.Utf8 | ParseError.Grammar | ParseError.Syntax { .. } | ParseError.NoKeymap | ParseError.BindingShape { .. } => Option.None
                 }
                 if parsed is .Some(file) {
                     assert file.source.len() == end
@@ -202,7 +202,7 @@ test "truncated and arbitrary bytes never escape the parser" {
             let parsed: Option<KeymapFile> = try {
                 Option.Some(KeymapFile.parse_bytes(buf)?)
             } catch {
-                _ => Option.None
+                ParseError.Utf8 | ParseError.Grammar | ParseError.Syntax { .. } | ParseError.NoKeymap | ParseError.BindingShape { .. } => Option.None
             }
             if parsed is .Some(file) {
                 let again = KeymapFile.parse(file.source)?

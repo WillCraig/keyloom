@@ -42,10 +42,6 @@ pub struct ReplacePreview {
     pub before: str
 }
 
-pub fn ReplacePreview.change_count(p: ReplacePreview) -> u64 {
-    p.bindings.len() + p.layers.len()
-}
-
 pub fn replace_preview(current: KeymapFile, candidate: KeymapFile) -> ReplacePreview {
     let shared = if current.layers.len() < candidate.layers.len() {
         current.layers.len()

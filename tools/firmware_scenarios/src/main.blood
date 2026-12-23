@@ -2,9 +2,12 @@ namespace firmware_scenarios
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
-    let out_dir = if args.len() > 0 { args[0].clone() } else { "target/firmware-scenarios".clone() }
+    let out_dir = if args.len() > 0 { args[0].clone() } else { "target/firmware-scenarios" }
     let count = keyloom.generate_firmware(out_dir) catch {
-        _ => {
+        std.sys.IoError { .. } | std.Malformed { .. }
+        | keyloom.ParseError.Utf8 | keyloom.ParseError.Grammar | keyloom.ParseError.Syntax { .. } | keyloom.ParseError.NoKeymap | keyloom.ParseError.BindingShape { .. }
+        | keyloom.LayoutError.Json { .. } | keyloom.LayoutError.MissingLayout
+        | keyloom.EditError.OutOfRange | keyloom.EditError.Rejected { .. } | keyloom.EditError.Unstable | keyloom.EditError.Unavailable => {
             std.sys.Stdio.eprintln("firmware_scenarios failed")
             return 1u8
         }
