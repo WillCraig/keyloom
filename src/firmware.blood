@@ -9,7 +9,7 @@ struct GeneratedScenario {
 
 fn behavior_token(binding: str) -> str {
     let parts = split_whitespace(binding)
-    if parts.len() == 0 { return "".clone() }
+    if parts.len() == 0 { return "" }
     parts[0].clone()
 }
 
@@ -194,7 +194,7 @@ fn build_scenarios() -> (u64, Vec<GeneratedScenario>) needs { std.sys.Fs } fails
         let maybe_reparsed: Option<KeymapFile> = try {
             Option.Some(KeymapFile.parse(scenario.keymap.source)?)
         } catch {
-            _ => Option.None
+            ParseError.Utf8 | ParseError.Grammar | ParseError.Syntax { .. } | ParseError.NoKeymap | ParseError.BindingShape { .. } => Option.None
         }
         let reparsed = match maybe_reparsed {
             .Some(file) => file
@@ -221,7 +221,7 @@ fn binding_changes_json(baseline: KeymapFile, candidate: KeymapFile, layer: u64)
             let f = Vec.new<(str, Json)>()
             fields_push(mut f, "index", jint(index))
             fields_push(mut f, "before", jstr(before))
-            fields_push(mut f, "after", jstr(after.clone()))
+            fields_push(mut f, "after", jstr(after))
             fields_push(mut f, "expected_behavior", jstr(behavior_token(after)))
             out.push(jobj(f))
         }
@@ -237,7 +237,7 @@ fn filled_bindings_json(candidate: KeymapFile, layer: u64) -> Vec<Json> {
         let after = candidate.binding(layer, index) ?? ""
         let f = Vec.new<(str, Json)>()
         fields_push(mut f, "index", jint(index))
-        fields_push(mut f, "after", jstr(after.clone()))
+        fields_push(mut f, "after", jstr(after))
         fields_push(mut f, "expected_behavior", jstr(behavior_token(after)))
         out.push(jobj(f))
         index += 1
@@ -264,7 +264,7 @@ fn layer_changes_json(baseline: KeymapFile, candidate: KeymapFile) -> Vec<Json> 
         if display_changed || status_changed || bindings.len() > 0u64 || filled.len() > 0u64 {
             let f = Vec.new<(str, Json)>()
             fields_push(mut f, "layer_index", jint(layer))
-            fields_push(mut f, "layer_name", jstr(cand_layer.name.clone()))
+            fields_push(mut f, "layer_name", jstr(cand_layer.name))
             fields_push(mut f, "display_name_changed", jbool(display_changed))
             fields_push(mut f, "expected_display_name", match cand_layer.display_name {
                 .Some(name) => jstr(name)
@@ -307,7 +307,7 @@ pub fn generate_firmware(out_dir: str) -> u64 needs { std.sys.Fs } fails { std.s
         let (nodes, kconfigs) = derive_implied_additions(baseline, scenario.keymap)
         let changes = layer_changes_json(baseline, scenario.keymap)
         let f = Vec.new<(str, Json)>()
-        fields_push(mut f, "id", jstr(scenario.id.clone()))
+        fields_push(mut f, "id", jstr(scenario.id))
         fields_push(mut f, "description", jstr(scenario.description))
         fields_push(mut f, "keymap_file", jstr(filename))
         fields_push(mut f, "upload_uf2", jbool(scenario.upload_uf2))

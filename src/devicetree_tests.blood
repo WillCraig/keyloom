@@ -73,9 +73,9 @@ test "devicetree parses all fixtures and rejects broken text" {
     assert m.layers[1].binding_spans.len() == 0
     assert m.layers[2].reserved == true
 
-    let bad = try { let _ = parse_devicetree("/ { keymap { base { bindings = < &kp A > } } }")?; false } catch { _ => true }
+    let bad = try { let _ = parse_devicetree("/ { keymap { base { bindings = < &kp A > } } }")?; false } catch { ParseError.Utf8 | ParseError.Grammar | ParseError.Syntax { .. } | ParseError.NoKeymap | ParseError.BindingShape { .. } => true }
     assert bad
-    let none = try { let _ = parse_devicetree("/ { foo { x = <1>; }; };")?; false } catch { _ => true }
+    let none = try { let _ = parse_devicetree("/ { foo { x = <1>; }; };")?; false } catch { ParseError.Utf8 | ParseError.Grammar | ParseError.Syntax { .. } | ParseError.NoKeymap | ParseError.BindingShape { .. } => true }
     assert none
     }
 }

@@ -61,9 +61,9 @@ pub fn key_label(binding: str) -> str {
         } else {
             "mt"
         }
-        "&mo" => "Mo ${if rest.len() > 0 { rest[0].clone() } else { "".clone() }}"
-        "&tog" => "Tog ${if rest.len() > 0 { rest[0].clone() } else { "".clone() }}"
-        "&to" => "To ${if rest.len() > 0 { rest[0].clone() } else { "".clone() }}"
+        "&mo" => "Mo ${if rest.len() > 0 { rest[0].clone() } else { "" }}"
+        "&tog" => "Tog ${if rest.len() > 0 { rest[0].clone() } else { "" }}"
+        "&to" => "To ${if rest.len() > 0 { rest[0].clone() } else { "" }}"
         "&lt" => if rest.len() == 2 {
             "Lt ${rest[0]} ${keycode_label(rest[1])}"
         } else {

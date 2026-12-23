@@ -2,19 +2,19 @@ namespace keyloom
 
 test "firmware scenarios generate the seven Adv360 keymaps and manifest" {
     provide { std.sys.Host } {
-        let t = std.test.TempDir.with_prefix("keyloom-fw") catch { _ => fail std.NotFound {} }
+        let t = std.test.TempDir.with_prefix("keyloom-fw")?
         let dir = t.path()
         defer std.test.TempDir.close_quiet(move t)
-        let count = generate_firmware(dir) catch { _ => fail std.NotFound {} }
+        let count = generate_firmware(dir)?
         assert count == 7u64
         for name in ["stock", "mouse", "edit-binding-set", "edit-layer-ops", "edit-hold-tap", "edit-macros", "edit-mouse"] {
             let p = std.path.join(dir, "${name}.keymap")
             assert file_exists(p)
-            let text = std.sys.Fs.read_text(p) catch { _ => "" }
+            let text = std.sys.Fs.read_text(p)?
             let parsed = KeymapFile.parse(text)?
             assert parsed.matches_layout_len(76u64)
         }
-        let manifest_text = std.sys.Fs.read_text(std.path.join(dir, "manifest.json")) catch { _ => "" }
+        let manifest_text = std.sys.Fs.read_text(std.path.join(dir, "manifest.json"))?
         assert manifest_text.contains("\"baseline\": \"stock\"")
         assert manifest_text.contains("\"expected_keys_per_layer\": 76")
         assert manifest_text.contains("\"id\": \"edit-layer-ops\"")

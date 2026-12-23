@@ -2,7 +2,7 @@ namespace keyloom
 
 test "agent skill lists the file commands and they are in help" {
     provide { std.sys.Host } {
-        let skill = std.sys.Fs.read_text("skills/keyloom/SKILL.md") catch { _ => "" }
+        let skill = std.sys.Fs.read_text("skills/keyloom/SKILL.md")?
         for needle in [
             "keyloom inspect <file.keymap> --json",
             "keyloom get <file.keymap> --layer <n> --key <pos|name> --json",

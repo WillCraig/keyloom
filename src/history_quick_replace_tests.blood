@@ -49,7 +49,7 @@ test "history drops an unparseable snapshot and keeps the file" {
     let history = EditHistory.new()
     history.record(SAMPLE_HQ, "mid")
     history.record("not a keymap", "later")
-    let bad = try { let _ = history.undo(mut file)?; false } catch { _ => true }
+    let bad = try { let _ = history.undo(mut file)?; false } catch { ParseError.Utf8 | ParseError.Grammar | ParseError.Syntax { .. } | ParseError.NoKeymap | ParseError.BindingShape { .. } => true }
     assert bad
     assert file.source == edited
     assert history.redo_available() == 0
@@ -198,13 +198,13 @@ test "alt gui function row and transparent previews apply and restore" {
         assert broken.changes.len() >= 2
         broken.changes[0].to = "&kp Z"
         broken.changes[1].to = "&kp W &kp EXTRA"
-        let f2 = KeymapFile.parse(original.clone())?
+        let f2 = KeymapFile.parse(original)?
         let before2 = f2.source.clone()
-        let bad = try { f2.apply_quick(0, broken)?; false } catch { _ => true }
+        let bad = try { f2.apply_quick(0, broken)?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
         assert bad
         assert f2.source == before2
 
-        let f3 = KeymapFile.parse(original.clone())?
+        let f3 = KeymapFile.parse(original)?
         let fprev = function_preview(f3, 0)?
         assert fprev.changes.len() == 12
         let first_to = ""
@@ -236,7 +236,7 @@ test "alt gui function row and transparent previews apply and restore" {
         assert !function_row_is_available(partial)
         assert function_preview(partial, 1)?.changes.len() == 0
 
-        let f4 = KeymapFile.parse(original.clone())?
+        let f4 = KeymapFile.parse(original)?
         let tprev = transparent_preview(f4, 0)?
         assert tprev.changes.len() == f4.layers[0].spans.len()
         let before4 = f4.source.clone()
@@ -275,7 +275,7 @@ test "replace preview names binding and layer changes and applies as one step" {
     assert file.source == candidate
     assert file.binding(0, 1) == .Some("&kp Z")
     assert file.layers.len() == 3
-    let bad = try { file.apply_replace(stale)?; false } catch { _ => true }
+    let bad = try { file.apply_replace(stale)?; false } catch { EditError.OutOfRange | EditError.Rejected { .. } | EditError.Unstable | EditError.Unavailable => true }
     assert bad
     assert file.source == candidate
     let history = EditHistory.new()
@@ -285,5 +285,5 @@ test "replace preview names binding and layer changes and applies as one step" {
 
     let same = replace_preview(file, KeymapFile.parse(current)?)
     assert same.identical == true
-    assert same.change_count() == 0
+    assert same.bindings.len() == 0 && same.layers.len() == 0
 }

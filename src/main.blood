@@ -16,10 +16,10 @@ pub fn main() -> u8 {
             }
             .Finished { code, stdout, stderr } => {
                 if stdout.len() > 0 {
-                    std.sys.Stdio.write_out(stdout) catch { std.sys.IoError { .. } => {} }
+                    std.sys.Stdio.write_out(stdout) catch { std.sys.IoError { .. } => return 1u8 }
                 }
                 if stderr.len() > 0 {
-                    std.sys.Stdio.write_out(stderr) catch { std.sys.IoError { .. } => {} }
+                    std.sys.Stdio.write_out(stderr) catch { std.sys.IoError { .. } => return 1u8 }
                 }
                 if code < 0 { 1u8 } else { code.to_u8() }
             }

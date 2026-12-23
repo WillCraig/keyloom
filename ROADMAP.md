@@ -6,7 +6,7 @@ The `.keymap` bytes are the source of truth. A key change replaces one binding s
 
 ## Direction (updated 2026-12-22; original 2026-12-08)
 
-**Blood first, desktop first.** Keyloom is now a [Blood](https://blood-lang.org/) v0.0.19 app (a native Blood `ui` window plus the `keyloom` command line) for **Mac, Linux and Windows**. The full conversion from Rust + Rune to one Blood package landed on 2026-12-22: the CLI contract, byte-stable core, golden renders and editor behavior were ported with their tests. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out.
+**Blood first, desktop first.** Keyloom is now a [Blood](https://blood-lang.org/) v0.0.19 app (a native Blood `ui` window plus the `keyloom` command line) for **Mac and Linux**. Blood v0.0.19 marks Windows experimental; Windows is not a tested build yet. The full conversion from Rust + Rune to one Blood package landed on 2026-12-22: the CLI contract, byte-stable core, golden renders and editor behavior were ported with their tests. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out.
 
 The byte-preserving Blood core in `src/` (devicetree parser, `KeymapFile`, layout, catalog, modifiers, history, quick/replace, pictures, CLI, state and native `ui` window) is the single source of truth for every UI. Tests include fixture round-trips, splice invariants, bounded arbitrary-byte/truncation checks, CLI contracts, golden SVG/PNG renders and headless `ui.Scene` rendering.
 
@@ -28,15 +28,15 @@ File-mode Next slices 1 to 9 shipped in the original editor, in slice order as #
 ### Desktop first (current)
 - [x] Blood editor on the shared core: file-mode slices 1 to 8, undo and redo, search, quick layouts, headless tests, the CLI, and the agent skill. Full conversion from Rust + Rune completed 2026-12-22.
 - [x] Advantage360 Pro firmware safety gates (#32).
-- [x] Windows tests and the Windows build passed on GitHub-hosted runners before the Blood conversion; Blood marks Windows experimental, so the current headless test matrix is Ubuntu and macOS (release workflow keeps a Windows build leg).
-- [ ] Windows check no longer allowed to fail, and added to branch protection (#45).
+- [x] Windows tests and the Windows build passed on GitHub-hosted runners before the Blood conversion; Blood v0.0.19 marks Windows experimental, so after the conversion the test matrix and release build are Ubuntu/macOS only until Windows is validated.
+- [ ] Windows check no longer allowed to fail, and added to branch protection (#45). The Blood conversion temporarily leaves Windows out of CI and release builds until it can be validated (Blood v0.0.19 marks Windows experimental).
 - [x] `--version` (#43): reports the package version and the short git SHA.
 - [x] The git-derived versioning rule (#47): PATCH is the first-parent commit count from `src/version.blood`; `keyloom --version` and `script/version.sh` report it.
-- [ ] Early command-line release for Mac, Linux, and Windows with checksums, plus an AUR package for Arch and Omarchy (#50).
+- [ ] Early command-line release for Mac and Linux (Windows once validated) with checksums, plus an AUR package for Arch and Omarchy (#50).
 - [x] Slice 9: replace the open file with another keymap (#44).
 - [ ] `macros.dtsi` editor without a 12-macro cap, and structured editors for home-row mods, tap dance, and mod-morph, while preserving raw round-tripping.
 - [ ] Live ZMK Studio on the desktop (see "Live Studio, then MCP" below).
-- [x] Blood native `ui` window: replaced the Rust/Rune window on 2026-12-22 while preserving the 1240×760 editor, board, finder, modifiers, quick/replace previews, guide, close prompt and CLI.
+- [x] Blood native `ui` window: replaced the Rust/Rune window on 2026-12-22 while preserving the 1240×760 editor, board, finder, modifiers, quick/replace previews, guide, close prompt and CLI. The board paints rotated thumb keycaps, all five inputs are real `ui.TextField`s (select-all on key click, IME preedit/commit, Enter-to-submit in Welcome/Find, field-local undo and clipboard), focus follows the old board/field rules, and the close modal is a blocking Escape/outside-click dialog focused on Keep open.
 
 ### Deferred: iPad / Apple (paused on `swiftui-apple`; #29, #49)
 
@@ -173,9 +173,9 @@ Exit 0 means the command finished (`diff` stays 0 when the files differ). Exit 1
 
 #### Checks and builds
 
-Pull requests run `blood check` and the git-derived version check (`ci / lint`), `script/test.sh` on Ubuntu and macOS, the full headless suite under the existing `ci / coverage` job name, and the built-binary headless smoke (`script/smoke.sh`) in `ci / smoke`. Firmware build/behavior/artifact jobs run with the Blood firmware scenario generator.
+Pull requests run `blood check`, project `blood lint src tools`, and the git-derived version check (`ci / lint`), `script/test.sh` on Ubuntu and macOS, the full headless suite under the existing `ci / coverage` job name, and the built-binary headless smoke (`script/smoke.sh`) in `ci / smoke`. Firmware build/behavior/artifact jobs run with the Blood firmware scenario generator.
 
-Pushing `main` builds `keyloom-linux-x86_64`, `keyloom-macos-aarch64`, and `keyloom-windows-x86_64.exe` as workflow artifacts, and runs `keyloom validate` on the stock keymap with each one. That workflow does not publish a download page and does not build keyboard firmware.
+Pushing `main` builds `keyloom-linux-x86_64` and `keyloom-macos-aarch64` as workflow artifacts, and runs `keyloom validate` on the stock keymap with each one. Windows is not built until Blood Windows support can be tested. That workflow does not publish a download page and does not build keyboard firmware.
 
 The corpus keymaps (corne, cradio, kyria, lily58, sofle) and `fixtures/synthetic/defines.keymap` round-trip and are valid CLI fixtures. `THIRD-PARTY.md` says they are test input, not product data. Opening one in the window without its own `info.json` draws the Advantage360.
 
@@ -305,7 +305,7 @@ Commit the keymap to a config repo, start that repo's firmware build, and downlo
 
 The CLI already inspects, edits, and renders the corpus. The window is an Advantage360 editor until a sibling `info.json` matches. After the Next bar, ship layouts for other boards the same way: geometry from that board's `info.json`, bindings from the file, grid only when the length does not match. The corpus files stay fixtures.
 
-The Windows tests and the Windows artifact now pass and are no longer allowed to fail (#45). Next: add the Windows check to branch protection, and publish a build a person can run without cloning the repo (#50).
+The Windows tests and artifact passed before the Blood conversion; Blood v0.0.19 marks Windows experimental, so Windows is not built or tested after the conversion. Next: restore and validate a Windows build and check (#45), and publish a build a person can run without cloning the repo (#50).
 
 ### Decisions that stay
 

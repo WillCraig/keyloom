@@ -521,7 +521,7 @@ fn binding_target(binding: str) -> Option<u64> {
     if !(behavior == "&mo" || behavior == "&to" || behavior == "&tog" || behavior == "&lt") {
         return .None
     }
-    let parsed = try { std.num.parse_u64(parts[1])? } catch { _ => return .None }
+    let parsed = try { std.num.parse_u64(parts[1])? } catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
     .Some(parsed)
 }
 

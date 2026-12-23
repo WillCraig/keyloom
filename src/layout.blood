@@ -87,38 +87,6 @@ fn optional_number(node: std.json.DocNode, key: str, fallback: f32) -> f32 {
     }
 }
 
-pub fn PhysicalLayout.keys(l: PhysicalLayout) -> Vec<PhysicalKey> {
-    let out = Vec.new<PhysicalKey>()
-    for key in l.keys {
-        out.push(PhysicalKey {
-            legend: key.legend.clone()
-            x: key.x
-            y: key.y
-            w: key.w
-            h: key.h
-            rotation_deg: key.rotation_deg
-            origin_x: key.origin_x
-            origin_y: key.origin_y
-        })
-    }
-    out
-}
-
-pub fn PhysicalLayout.key(l: PhysicalLayout, index: u64) -> Option<PhysicalKey> {
-    if index >= l.keys.len() { return .None }
-    let key = l.keys[index]
-    .Some(PhysicalKey {
-        legend: key.legend.clone()
-        x: key.x
-        y: key.y
-        w: key.w
-        h: key.h
-        rotation_deg: key.rotation_deg
-        origin_x: key.origin_x
-        origin_y: key.origin_y
-    })
-}
-
 pub fn PhysicalLayout.len(l: PhysicalLayout) -> u64 { l.keys.len() }
 pub fn PhysicalLayout.is_empty(l: PhysicalLayout) -> bool { l.keys.len() == 0u64 }
 

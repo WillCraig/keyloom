@@ -9,7 +9,7 @@ test "rotated adv360 thumb geometry hits every key center" {
         let json = layout_fixture("fixtures/adv360/info.json")?
         let layout = PhysicalLayout.parse(json)?
         assert layout.len() == 76
-        let keys = PhysicalLayout.keys(layout)
+        let keys = layout.keys
         let index: u64 = 0
         let found = false
         while index < keys.len() {
@@ -23,7 +23,7 @@ test "rotated adv360 thumb geometry hits every key center" {
             if keys[i].legend == "LCtrl" { lc = i }
             i += 1
         }
-        let key = PhysicalLayout.key(layout, lc) ?? PhysicalKey { legend: "", x: 0.0, y: 0.0, w: 1.0, h: 1.0, rotation_deg: 0.0, origin_x: 0.0, origin_y: 0.0 }
+        let key = layout.keys[lc]
         assert std.f32.abs(key.rotation_deg - 15.0) < std.f32.EPSILON
         let center = PhysicalLayout.key_center(layout, lc) ?? (0.0, 0.0)
         // KLE positive rotation is clockwise on screen (Y down).
@@ -43,9 +43,9 @@ test "rotated adv360 thumb geometry hits every key center" {
 }
 
 test "layout parse rejects bad JSON and a missing LAYOUT" {
-    let bad = try { PhysicalLayout.parse("{")?; false } catch { _ => true }
+    let bad = try { PhysicalLayout.parse("{")?; false } catch { LayoutError.Json { .. } | LayoutError.MissingLayout => true }
     assert bad
-    let missing = try { PhysicalLayout.parse("{\"layouts\":{}}")?; false } catch { _ => true }
+    let missing = try { PhysicalLayout.parse("{\"layouts\":{}}")?; false } catch { LayoutError.Json { .. } | LayoutError.MissingLayout => true }
     assert missing
     let ok = PhysicalLayout.parse("{\"layouts\":{\"LAYOUT\":{\"layout\":[{\"label\":\"Q\",\"x\":0,\"y\":0}]}}}")?
     assert ok.len() == 1

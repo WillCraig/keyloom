@@ -19,7 +19,7 @@ pub fn jobj(move fields: Vec<(str, Json)>) -> Json { Json.Object { fields } }
 pub fn Json.encode(j: Json) -> str {
     let out = std.bytes.Bytes.with_capacity(256u64)
     write_json(j, 0u64, mut out)
-    out.to_str() catch { _ => "" }
+    out.to_str() ?? "{}"
 }
 
 fn push_indent(mut out: std.bytes.Bytes, level: u64) {

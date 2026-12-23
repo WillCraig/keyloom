@@ -174,7 +174,7 @@ fn read_text_file(path: str) -> Result<str, ReadFailed> needs { std.sys.Fs } {
 }
 
 fn file_exists(path: str) -> bool needs { std.sys.Fs } {
-    std.sys.Fs.exists(path) catch { _ => false }
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
 }
 
 fn make_parent(path: str) -> Result<(), ReadFailed> needs { std.sys.Fs } {
@@ -231,14 +231,14 @@ fn inspect(path: str) -> Result<Report, CliError> needs { std.sys.Fs } {
             let binding = keymap.binding(index, key) ?? ""
             let bf = Vec.new<(str, Json)>()
             fields_push(mut bf, "index", jint(key))
-            fields_push(mut bf, "binding", jstr(binding.clone()))
+            fields_push(mut bf, "binding", jstr(binding))
             fields_push(mut bf, "label", jstr(key_label(binding)))
             bindings_json.push(jobj(bf))
             key += 1
         }
         let lf = Vec.new<(str, Json)>()
         fields_push(mut lf, "index", jint(index))
-        fields_push(mut lf, "name", jstr(layer.name.clone()))
+        fields_push(mut lf, "name", jstr(layer.name))
         fields_push(mut lf, "display_name", match layer.display_name {
             .Some(d) => jstr(d)
             .None => jnull()
@@ -297,7 +297,7 @@ fn get(path: str, layer: u64, key: str) -> Result<Report, CliError> needs { std.
     fields_push(mut fields, "path", jstr(display_path(path)))
     fields_push(mut fields, "layer", jint(layer))
     fields_push(mut fields, "key", jint(index))
-    fields_push(mut fields, "binding", jstr(binding.clone()))
+    fields_push(mut fields, "binding", jstr(binding))
     fields_push(mut fields, "label", jstr(key_label(binding)))
     let human = "layer ${layer} key ${index}\n${binding}"
     .Ok(Report { value: jobj(fields), human })
@@ -355,8 +355,8 @@ fn set(
     fields_push(mut fields, "path", jstr(display_path(path)))
     fields_push(mut fields, "layer", jint(layer))
     fields_push(mut fields, "key", jint(index))
-    fields_push(mut fields, "before", jstr(before.clone()))
-    fields_push(mut fields, "after", jstr(after.clone()))
+    fields_push(mut fields, "before", jstr(before))
+    fields_push(mut fields, "after", jstr(after))
     fields_push(mut fields, "changed", jbool(changed))
     fields_push(mut fields, "dry_run", jbool(dry_run))
     fields_push(mut fields, "wrote", jbool(wrote))
@@ -665,7 +665,7 @@ fn resolve_key(
         return .Err(failed("that layer or key is not in the keymap"))
     }
     let layer_len = keymap.layers[layer].spans.len()
-    let parsed = try { std.num.parse_u64(key)? } catch { _ => 0u64 }
+    let parsed = try { std.num.parse_u64(key)? } catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
     let is_num = false
     if key.len() > 0 {
         is_num = true
@@ -809,12 +809,12 @@ fn with_file_name(path: str, name: str) -> str {
 }
 
 fn extension_of(path: str) -> Option<str> {
-    let ext = std.path.extension_in(std.path.host_flavor(), path) catch { _ => return .None }
+    let ext = std.path.extension_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => return .None }
     .Some(ext)
 }
 
 fn file_name_of(path: str) -> Option<str> {
-    let name = std.path.file_name_in(std.path.host_flavor(), path) catch { _ => return .None }
+    let name = std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => return .None }
     .Some(name)
 }
 
@@ -833,7 +833,7 @@ fn read_keymap(path: str) -> Result<KeymapFile, CliError> needs { std.sys.Fs } {
 fn is_dir(path: str) -> bool needs { std.sys.Fs } {
     // A directory can be listed; a file cannot.
     if !file_exists(path) { return false }
-    std.sys.Fs.list(path) catch { _ => return false }
+    std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return false }
     true
 }
 

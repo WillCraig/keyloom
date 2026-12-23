@@ -37,6 +37,14 @@ jobs:
         run: |
           blood pkg fetch
           blood check
+      - name: Blood lint (project sources)
+        shell: bash
+        env:
+          BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
+        run: |
+          output="$(blood lint src tools)"
+          echo "$output"
+          grep -qx "ok: 0 lint findings" <<<"$output"
       - name: actionlint
         shell: bash
         run: |
