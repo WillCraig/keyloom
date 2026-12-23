@@ -158,6 +158,7 @@ fn perform(command: Command, dry_run: bool) -> Result<Report, CliError> needs { 
 }
 
 fn display_path(path: str) -> str { path.clone() }
+
 struct ReadFailed {
     message: str
 }
