@@ -157,8 +157,6 @@ fn perform(command: Command, dry_run: bool) -> Result<Report, CliError> needs { 
     }
 }
 
-fn push_json_string_value(human: str, text: str) -> str { text.clone() }
-
 fn display_path(path: str) -> str { path.clone() }
 
 struct ReadFailed {
@@ -665,19 +663,15 @@ fn resolve_key(
         return .Err(failed("that layer or key is not in the keymap"))
     }
     let layer_len = keymap.layers[layer].spans.len()
-    let parsed = try { std.num.parse_u64(key)? } catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
-    let is_num = false
-    if key.len() > 0 {
-        is_num = true
-        let i: u64 = 0
-        while i < key.len() {
-            let b = key.byte(i)
-            if !(b >= '0' && b <= '9') { is_num = false; break }
-            i += 1
-        }
+    // A successful parse is a position (like the old Rust `key.parse()`);
+    // a failed parse (Malformed or Overflow) falls through to name search.
+    let parsed = try {
+        Option.Some(std.num.parse_u64(key)?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => Option<u64>.None
     }
-    if is_num {
-        if parsed < layer_len { return .Ok(parsed) }
+    if parsed is .Some(index) {
+        if index < layer_len { return .Ok(index) }
         return .Err(failed("that layer or key is not in the keymap"))
     }
     let needle = std.text.lower(key)
@@ -706,7 +700,7 @@ fn resolve_key(
 fn compare_json(keymap: KeymapFile, json_path: str) -> Result<Vec<Json>, CliError> needs { std.sys.Fs } {
     let text = match read_text_file(json_path) {
         .Ok(t) => t
-        .Err(e) => return .Err(failed("could not read ${json_path}: ${e.message}"))
+        .Err(e) => return .Err(failed(e.message))
     }
     let doc = std.json.Doc.parse(text) catch {
         std.json.Bad { .. } => return .Err(failed("keymap.json is invalid: bad JSON"))
@@ -824,9 +818,9 @@ fn read_keymap(path: str) -> Result<KeymapFile, CliError> needs { std.sys.Fs } {
     }
     let text = match read_text_file(path) {
         .Ok(t) => t
-        .Err(e) => return .Err(failed("could not read ${path}: ${e.message}"))
+        .Err(e) => return .Err(failed(e.message))
     }
-    let parsed = KeymapFile.parse(text) catch { _ => return .Err(failed("could not parse ${path}")) }
+    let parsed = KeymapFile.parse(text) catch { e => return .Err(failed(e.message())) }
     .Ok(parsed)
 }
 
@@ -844,7 +838,7 @@ fn read_layout(keymap: str) -> Result<Option<PhysicalLayout>, CliError> needs { 
     }
     let text = match read_text_file(info) {
         .Ok(t) => t
-        .Err(e) => return .Err(failed("could not read ${info}: ${e.message}"))
+        .Err(e) => return .Err(failed(e.message))
     }
     let parsed = PhysicalLayout.parse(text) catch { e => return .Err(failed(e.message())) }
     .Ok(.Some(parsed))

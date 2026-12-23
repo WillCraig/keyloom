@@ -56,6 +56,8 @@ priv fn key_center_on_board(w: ui.Scene<Msg>, k: Keyloom, index: u64) -> Option<
     }
 }
 
+priv fn board_inner_id() -> ui.Id { board_id().child("board").child("board-inner") }
+
 priv fn click_key(mut w: ui.Scene<Msg>, mut k: Keyloom, index: u64) needs { std.sys.Fs } {
     match key_center_on_board(w, k, index) {
         .Some((x, y)) => click_at(mut w, mut k, x, y)
@@ -403,6 +405,48 @@ test "dirty close opens the modal focused on Keep open; Escape and outside click
         })
         assert !k2.editor.close_prompt
         assert quit2
+    }
+}
+
+test "board clicks select the painted key after scrolling" {
+    provide { std.sys.Host } {
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, 1240.0, 760.0)
+        let e = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+        e.show_guide = false
+        let k = Keyloom.editor_state(e)
+        step_once(mut w, k, mut sh)
+        send(mut w, mut k, .Focus { id: board_id() })
+        assert w.focused() == board_id()
+
+        // Zoom all the way in, then scroll the board down like the engine would.
+        send_msg(mut w, mut k, Msg.ZoomIn)
+        send_msg(mut w, mut k, Msg.ZoomIn)
+        send_msg(mut w, mut k, Msg.ZoomIn)
+        send_msg(mut w, mut k, Msg.ZoomIn)
+        send_msg(mut w, mut k, Msg.ZoomIn)
+        step_once(mut w, k, mut sh)
+        assert k.editor.scale == ZOOM_MAX
+        match w.rect_of(board_id()) {
+            .Some(r) => send(mut w, mut k, .Wheel { x: r.x + 200.0, y: r.y + 200.0, dy: 300.0 })
+            .None => assert false
+        }
+        step_once(mut w, k, mut sh)
+        assert w.scroll_of(board_id().child("board")) > 0.0
+
+        // Click the painted center of a key far enough down the board that the
+        // scroll offset matters, computed from the board content rect.
+        let target = 46u64
+        let unit = k.editor.scale * UNIT
+        match k.editor.layout.key_center(target) {
+            .Some((cx, cy)) => match w.rect_of(board_inner_id()) {
+                .Some(inner) => click_at(mut w, mut k, inner.x + PAD + cx * unit, inner.y + PAD + cy * unit)
+                .None => assert false
+            }
+            .None => assert false
+        }
+        assert k.editor.selected == .Some(target)
+        assert k.editor.binding.value == (k.editor.keymap.binding(0, target) ?? "")
     }
 }
 

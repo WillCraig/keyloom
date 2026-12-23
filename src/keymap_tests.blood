@@ -123,6 +123,30 @@ test "fill rename clear keep bytes outside the layer and do not add nodes" {
     }
 }
 
+test "rename quotes names with spaces and keeps trailing comments" {
+    let source = "/ { keymap { base { display-name = Base; bindings = < &kp A >; }; }; };"
+    let file = KeymapFile.parse(source)?
+    assert file.layers[0].display_name == .Some("Base")
+    file.rename_layer(0, "My Layer")?
+    assert file.layers[0].display_name == .Some("My Layer")
+    assert file.source.contains("display-name = \"My Layer\";")
+    let reparsed = KeymapFile.parse(file.source)?
+    assert reparsed.layers[0].display_name == .Some("My Layer")
+
+    // A quoted value with a trailing comment keeps that comment on rename.
+    let commented = "/ { keymap { base { display-name = \"Base\" /* note */; bindings = < &kp A >; }; }; };"
+    let f2 = KeymapFile.parse(commented)?
+    f2.rename_layer(0, "Home")?
+    assert f2.layers[0].display_name == .Some("Home")
+    assert f2.source.contains("display-name = \"Home\" /* note */;")
+
+    // A name-safe rename of an unquoted value stays unquoted.
+    let f3 = KeymapFile.parse("/ { keymap { base { display-name = Base; bindings = < &kp A >; }; }; };")?
+    f3.rename_layer(0, "Home2")?
+    assert f3.layers[0].display_name == .Some("Home2")
+    assert f3.source.contains("display-name = Home2;")
+}
+
 test "layer reachability notices follow layer switching bindings" {
     let linked = "#include <dt-bindings/zmk/keys.h>\n/ {\n    keymap {\n        base {\n            display-name = \"Base\";\n            bindings = < &mo /*c*/ 2 &kp A >;\n        };\n        upper {\n            display-name = \"Up\";\n            bindings = < &to 0 &kp B >;\n        };\n        extra1 {\n            display-name = \"Red\";\n            status = \"reserved\";\n        };\n    };\n};\n"
     let file = KeymapFile.parse(linked)?

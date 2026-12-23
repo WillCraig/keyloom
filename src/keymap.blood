@@ -53,8 +53,6 @@ pub fn KeymapFile.layers(f: KeymapFile) -> Vec<Layer> { f.layers.clone() }
 pub fn KeymapFile.directives(f: KeymapFile) -> Vec<Directive> { f.directives.clone() }
 pub fn KeymapFile.layer_count(f: KeymapFile) -> u64 { f.layers.len() }
 
-priv fn span_from(raw: Span) -> Span { raw }
-
 pub fn KeymapFile.parse(source: str) -> KeymapFile fails { ParseError } {
     let doc = parse_devicetree(source)?
     let layers = Vec.new<Layer>()
@@ -149,10 +147,6 @@ pub fn split_whitespace(text: str) -> Vec<str> {
 
 fn is_ws_byte(b: u8) -> bool {
     b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11u8 || b == 12u8
-}
-
-fn is_alnum_or_underscore(b: u8) -> bool {
-    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 fn is_alpha_or_underscore(b: u8) -> bool {
@@ -387,22 +381,6 @@ pub fn KeymapFile.replace_bindings(
     f.directives = parsed.directives
 }
 
-fn min_span_start(spans: Vec<Span>) -> u64 {
-    let mut_best: u64 = std.u64.MAX
-    for s in spans {
-        if s.start < mut_best { mut_best = s.start }
-    }
-    mut_best
-}
-
-fn max_span_end(spans: Vec<Span>) -> u64 {
-    let mut_best: u64 = 0
-    for s in spans {
-        if s.end > mut_best { mut_best = s.end }
-    }
-    mut_best
-}
-
 fn bytes_equal_prefix(a: str, b: str, n: u64) -> bool {
     if a.len() < n || b.len() < n { return false }
     let i: u64 = 0
@@ -620,7 +598,16 @@ pub fn KeymapFile.rename_layer(
         .None => fail EditError.Unavailable
     }
     let current = if value.end <= f.source.len() { f.source[value.start..value.end].clone() } else { "" }
-    let quoted = if current.len() > 0 && current.byte(0) == '"' {
+    let was_quoted = current.len() > 0 && current.byte(0) == '"'
+    // A devicetree name must be quoted when the new value contains bytes
+    // outside the name-byte set, otherwise dtc/ZMK reject the file.
+    let name_safe = true
+    let i: u64 = 0
+    while i < display_name.len() {
+        if !is_name_byte(display_name.byte(i)) { name_safe = false; break }
+        i += 1
+    }
+    let quoted = if was_quoted || !name_safe {
         "\"${display_name}\""
     } else {
         display_name.clone()

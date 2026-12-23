@@ -51,8 +51,64 @@ test "devicetree keeps comments inside bindings and macro calls" {
     }
 }
 
-test "devicetree parses all fixtures and rejects broken text" {
+test "trailing comments after quoted values do not corrupt display-name or status" {
     provide { std.sys.Host } {
+        let block = "/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        base {\n            display-name = \"Base\" /* note */;\n            status = \"reserved\" /* keep */;\n            bindings = <\n                &kp A /* a */ &kp B\n            >;\n        };\n    };\n};\n"
+        let doc = parse_devicetree(block)?
+        assert doc.layers.len() == 1
+        assert doc.layers[0].display_name == .Some("Base")
+        assert doc.layers[0].reserved == true
+        assert doc.layers[0].binding_spans.len() == 2
+        assert block[doc.layers[0].binding_spans[0].start..doc.layers[0].binding_spans[0].end] == "&kp A"
+        assert block[doc.layers[0].binding_spans[1].start..doc.layers[0].binding_spans[1].end] == "&kp B"
+
+        let line = "/ {\n    keymap {\n        base {\n            display-name = \"Base\" // note\n            ;\n            status = \"reserved\" // keep\n            ;\n            bindings = <\n                &kp A &kp B\n            >;\n        };\n    };\n};\n"
+        let doc2 = parse_devicetree(line)?
+        assert doc2.layers.len() == 1
+        assert doc2.layers[0].display_name == .Some("Base")
+        assert doc2.layers[0].reserved == true
+        assert doc2.layers[0].binding_spans.len() == 2
+    }
+}
+
+test "reference nodes parse inside generic nodes and keymap layers" {
+    provide { std.sys.Host } {
+        let src = "/ {\n    behaviors {\n        &hm {\n            tapping-term-ms = <200>;\n        };\n    };\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            bindings = < &kp A >;\n        };\n        &base {\n            bindings = < &kp B >;\n        };\n    };\n};\n"
+        let doc = parse_devicetree(src)?
+        assert doc.layers.len() == 2
+        assert doc.layers[0].name == "default_layer"
+        assert doc.layers[1].name == "base"
+        assert src[doc.layers[1].binding_spans[0].start..doc.layers[1].binding_spans[0].end] == "&kp B"
+    }
+}
+
+test "deeply nested nodes fail with a syntax error instead of crashing" {
+    provide { std.sys.Host } {
+        let out = ""
+        let i: u64 = 0
+        while i < 500u64 {
+            out.push("x { ")
+            i += 1
+        }
+        out.push("/ { keymap { compatible = \"zmk,keymap\"; default_layer { bindings = < &kp A >; }; }; };")
+        let j: u64 = 0
+        while j < 500u64 {
+            out.push(" }")
+            j += 1
+        }
+        let res = try {
+            let _ = parse_devicetree(out)?
+            "ok"
+        } catch {
+            ParseError.Syntax { detail } => "syntax: ${detail}",
+            ParseError.Utf8 | ParseError.Grammar | ParseError.NoKeymap | ParseError.BindingShape { .. } => "other",
+        }
+        assert res.starts_with("syntax:")
+        assert res.contains("nesting too deep")
+    }
+}
+
+test "devicetree parses all fixtures and rejects broken text" {    provide { std.sys.Host } {
     for path in [
         "fixtures/adv360/mouse.keymap",
         "fixtures/corpus/corne.keymap",

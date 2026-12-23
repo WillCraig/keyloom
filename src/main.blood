@@ -19,7 +19,9 @@ pub fn main() -> u8 {
                     std.sys.Stdio.write_out(stdout) catch { std.sys.IoError { .. } => return 1u8 }
                 }
                 if stderr.len() > 0 {
-                    std.sys.Stdio.write_out(stderr) catch { std.sys.IoError { .. } => return 1u8 }
+                    // cli.finish already ends error text with a newline; write to
+                    // stderr, not stdout (old Rust main used eprint!).
+                    std.sys.Stdio.write_err_bytes(stderr) catch { std.sys.IoError { .. } => return 1u8 }
                 }
                 if code < 0 { 1u8 } else { code.to_u8() }
             }
