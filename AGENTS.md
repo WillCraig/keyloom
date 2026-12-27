@@ -1,6 +1,6 @@
 # Agents
 
-Keyloom is a ZMK `.keymap` editor written in [Blood](https://blood-lang.org/) v0.0.19. The bytes of the file are the source of truth. One Blood package at the repo root (`package.blood`, sources in `src/`) holds the byte-preserving keymap parser/splicer, the CLI, and the native Blood `ui` window; `tools/firmware_scenarios` is a small companion package for the firmware test generator. Bare `keyloom` opens the window and asks for a keymap path. A path with no subcommand opens that file. Both wait for a display. Agents pass a subcommand and use `skills/keyloom/SKILL.md`.
+Keyloom is a ZMK `.keymap` editor written in [Blood](https://blood-lang.org/) v0.0.24. The bytes of the file are the source of truth. One Blood package at the repo root (`package.blood`, sources in `src/`) holds the byte-preserving keymap parser/splicer, the CLI, and the native Blood `ui` window; `tools/firmware_scenarios` is a small companion package for the firmware test generator. Bare `keyloom` opens the window and asks for a keymap path. A path with no subcommand opens that file. Both wait for a display. Agents pass a subcommand and use `skills/keyloom/SKILL.md`.
 
 ## Inner loop
 
@@ -10,7 +10,7 @@ From a clean checkout (Blood installed at `~/.blood/bin/blood`, Clang 16+, and `
 bash script/test.sh
 ```
 
-That runs `blood check` and the whole headless Blood suite: parser round-trips, truncated/arbitrary bytes, splice invariants, CLI JSON and write rules, render goldens, catalog/labels/modifiers/layout/quick/replace/history tests, the editor state machine, firmware scenario generation, and headless `ui.Scene` rendering of the welcome screen, board, previews and close modal. It unsets `DISPLAY` and does not start Xvfb. On Linux it sets `BLOOD_CC=script/blood-cc.sh` if unset (the `ui` package's Linux shell needs GNU assembly enabled).
+That runs `blood check` and the whole headless Blood suite: parser round-trips, truncated/arbitrary bytes, splice invariants, CLI JSON and write rules, render goldens, catalog/labels/modifiers/layout/quick/replace/history tests, the editor state machine, firmware scenario generation, and headless `ui.Scene` rendering of the welcome screen, board, previews and close modal. It unsets `DISPLAY` and does not start Xvfb.
 
 Narrow it while iterating:
 
@@ -38,7 +38,7 @@ The design and limits are in `docs/headless-testing.md` and `docs/blood-conversi
 
 ## Blood pin and toolchain
 
-`package.lock` pins Blood's first-party packages (`ui`, `ui.app`, `abi`, `ui.authority`, `ui.doc`, `ui.handoff`, `ui.render_plan`, `ui.tokens`) to the Blood `v0.0.19` tag revision. A compiler or package bump is deliberate: install the matching Blood toolchain, refresh `package.lock`, update `THIRD-PARTY.md` and `docs/headless-testing.md` if behavior changes, then re-run `bash script/test.sh`, `blood build keyloom.main -o ./keyloom`, `bash script/smoke.sh` and `blood lint`. On Linux use `script/blood-cc.sh` as `BLOOD_CC` when linking native `ui` code.
+`package.lock` pins Blood's first-party packages (`abi`, `color`, `gpu`, `motion`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.handoff`, `ui.render_plan`, `ui.tokens`) to the Blood `v0.0.24` tag revision. A compiler or package bump is deliberate: install the matching Blood toolchain, refresh `package.lock`, update `THIRD-PARTY.md` and `docs/headless-testing.md` if behavior changes, then re-run `bash script/test.sh`, `blood build keyloom.main -o ./keyloom`, `bash script/smoke.sh` and `blood lint`. Linux links the native `ui` code with the default Clang driver (no wrapper).
 
 ## Versioning (hard rule)
 

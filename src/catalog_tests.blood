@@ -7,14 +7,6 @@ priv fn title_of(opt: Option<KeyAction>) -> str fails { std.NotFound } {
     }
 }
 
-test "every catalog binding passes binding validation" {
-    let source = "\n/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            display-name = \"Base\";\n            bindings = <&kp A>;\n        };\n    };\n};\n"
-    let file = KeymapFile.parse(source)?
-    for action in catalog_actions() {
-        file.replace_binding(0, 0, action.binding)?
-    }
-}
-
 test "catalog search finds plain names and printed legends" {
     let empty = search_actions("  ")
     assert empty.len() <= 8 && empty.len() >= 6

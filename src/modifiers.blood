@@ -6,31 +6,37 @@ pub struct Modifier {
     pub label: str
 }
 
+const MODIFIER_ROWS: [Modifier; 8] = [
+    Modifier { keycode: "LSHFT", wrap: "LS", label: "Left Shift" },
+    Modifier { keycode: "LCTRL", wrap: "LC", label: "Left Control" },
+    Modifier { keycode: "LALT", wrap: "LA", label: "Left Alt" },
+    Modifier { keycode: "LGUI", wrap: "LG", label: "Left Gui" },
+    Modifier { keycode: "RSHFT", wrap: "RS", label: "Right Shift" },
+    Modifier { keycode: "RCTRL", wrap: "RC", label: "Right Control" },
+    Modifier { keycode: "RALT", wrap: "RA", label: "Right Alt" },
+    Modifier { keycode: "RGUI", wrap: "RG", label: "Right Gui" },
+]
+
+priv fn clone_modifier(m: Modifier) -> Modifier {
+    Modifier { keycode: m.keycode.clone(), wrap: m.wrap.clone(), label: m.label.clone() }
+}
+
 pub fn modifier_list() -> Vec<Modifier> {
     let out = Vec.new<Modifier>()
-    out.push(Modifier { keycode: "LSHFT", wrap: "LS", label: "Left Shift" })
-    out.push(Modifier { keycode: "LCTRL", wrap: "LC", label: "Left Control" })
-    out.push(Modifier { keycode: "LALT", wrap: "LA", label: "Left Alt" })
-    out.push(Modifier { keycode: "LGUI", wrap: "LG", label: "Left Gui" })
-    out.push(Modifier { keycode: "RSHFT", wrap: "RS", label: "Right Shift" })
-    out.push(Modifier { keycode: "RCTRL", wrap: "RC", label: "Right Control" })
-    out.push(Modifier { keycode: "RALT", wrap: "RA", label: "Right Alt" })
-    out.push(Modifier { keycode: "RGUI", wrap: "RG", label: "Right Gui" })
+    for m in MODIFIER_ROWS { out.push(clone_modifier(m)) }
     out
 }
 
 pub fn modifier_for_keycode(code: str) -> Option<Modifier> {
-    let all = modifier_list()
-    for m in move all {
-        if m.keycode == code { return .Some(m) }
+    for m in MODIFIER_ROWS {
+        if m.keycode == code { return .Some(clone_modifier(m)) }
     }
     .None
 }
 
 pub fn modifier_for_wrap(wrap: str) -> Option<Modifier> {
-    let all = modifier_list()
-    for m in move all {
-        if m.wrap == wrap { return .Some(m) }
+    for m in MODIFIER_ROWS {
+        if m.wrap == wrap { return .Some(clone_modifier(m)) }
     }
     .None
 }
@@ -76,15 +82,10 @@ pub fn ModifierSet.is_empty(mods: ModifierSet) -> bool { mods.bits == 0u8 }
 
 fn chosen_modifiers(mods: ModifierSet) -> Vec<Modifier> {
     let out = Vec.new<Modifier>()
-    let all = modifier_list()
     let i: u64 = 0
-    while i < all.len() {
+    while i < MODIFIER_ROWS.len() {
         if mods.contains(i) {
-            out.push(Modifier {
-                keycode: all[i].keycode.clone()
-                wrap: all[i].wrap.clone()
-                label: all[i].label.clone()
-            })
+            out.push(clone_modifier(MODIFIER_ROWS[i]))
         }
         i += 1
     }
@@ -162,6 +163,12 @@ fn base_modifier_keycode(binding: str) -> Option<str> {
     let cleaned = with_comments_removed(binding)
     let trimmed = cleaned.trim()
     if !trimmed.starts_with("&kp") { return .None }
+    // Require a boundary after `&kp` so a macro like `&kpfoo` is not mistaken
+    // for a plain `&kp keycode` binding.
+    if trimmed.len() <= 3u64 || !(trimmed.byte(3) == ' ' || trimmed.byte(3) == '\t'
+        || trimmed.byte(3) == '\n' || trimmed.byte(3) == '\r') {
+        return .None
+    }
     let rest = trimmed[3..].trim()
     if rest.len() == 0 { return .None }
     unwrap_key(rest)
@@ -191,7 +198,7 @@ fn find_open_modifier_paren(text: str) -> Option<u64> {
 }
 
 fn is_modifier_wrap(name: str) -> bool {
-    for m in modifier_list() {
+    for m in MODIFIER_ROWS {
         if m.wrap == name { return true }
     }
     false

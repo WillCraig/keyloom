@@ -121,6 +121,13 @@ fn starts_with_at(p: Parser, text: str) -> bool {
 }
 
 pub fn with_comments_removed(text: str) -> str {
+    let has_slash = false
+    let slash_i: u64 = 0
+    while slash_i < text.len() {
+        if text.byte(slash_i) == '/' { has_slash = true; break }
+        slash_i += 1
+    }
+    if !has_slash { return text.clone() }
     let out = std.bytes.Bytes.with_capacity(text.len() + 4u64)
     let n = text.len()
     let i: u64 = 0

@@ -109,6 +109,12 @@ pub fn PhysicalLayout.key_center(l: PhysicalLayout, index: u64) -> Option<(f32, 
     .Some(rotate_clockwise(center, (key.origin_x, key.origin_y), key.rotation_deg))
 }
 
+priv fn rotated_about(point: (f32, f32), origin: (f32, f32), sin_v: f32, cos_v: f32) -> (f32, f32) {
+    let dx = point.0 - origin.0
+    let dy = point.1 - origin.1
+    (origin.0 + cos_v * dx - sin_v * dy, origin.1 + sin_v * dx + cos_v * dy)
+}
+
 pub fn PhysicalLayout.key_corners(l: PhysicalLayout, index: u64) -> Option<[(f32, f32); 4]> {
     if index >= l.keys.len() { return .None }
     let key = l.keys[index]
@@ -119,11 +125,16 @@ pub fn PhysicalLayout.key_corners(l: PhysicalLayout, index: u64) -> Option<[(f32
         (key.x, key.y + key.h)
     ]
     let origin = (key.origin_x, key.origin_y)
+    if key.rotation_deg == 0.0 {
+        return .Some(corners)
+    }
+    let radians = key.rotation_deg * (std.f32.PI / 180.0)
+    let (sin_v, cos_v) = std.f32.sin_cos(radians)
     let out: [(f32, f32); 4] = [
-        rotate_clockwise(corners[0], origin, key.rotation_deg),
-        rotate_clockwise(corners[1], origin, key.rotation_deg),
-        rotate_clockwise(corners[2], origin, key.rotation_deg),
-        rotate_clockwise(corners[3], origin, key.rotation_deg)
+        rotated_about(corners[0], origin, sin_v, cos_v),
+        rotated_about(corners[1], origin, sin_v, cos_v),
+        rotated_about(corners[2], origin, sin_v, cos_v),
+        rotated_about(corners[3], origin, sin_v, cos_v)
     ]
     .Some(out)
 }

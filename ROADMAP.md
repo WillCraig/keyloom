@@ -6,7 +6,7 @@ The `.keymap` bytes are the source of truth. A key change replaces one binding s
 
 ## Direction (updated 2026-12-22; original 2026-12-08)
 
-**Blood first, desktop first.** Keyloom is now a [Blood](https://blood-lang.org/) v0.0.19 app (a native Blood `ui` window plus the `keyloom` command line) for **Mac and Linux**. Blood v0.0.19 marks Windows experimental; Windows is not a tested build yet. The full conversion from Rust + Rune to one Blood package landed on 2026-12-22: the CLI contract, byte-stable core, golden renders and editor behavior were ported with their tests. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out.
+**Blood first, desktop first.** Keyloom is now a [Blood](https://blood-lang.org/) v0.0.24 app (a native Blood `ui` window plus the `keyloom` command line) for **Mac and Linux**. Blood v0.0.24 marks Windows experimental; Windows is not a tested build yet. The full conversion from Rust + Rune to one Blood package landed on 2026-12-22: the CLI contract, byte-stable core, golden renders and editor behavior were ported with their tests. **iPad is deferred, not dropped:** the SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch (kept, never deleted) and comes back after the desktop app and an early CLI release are out.
 
 The byte-preserving Blood core in `src/` (devicetree parser, `KeymapFile`, layout, catalog, modifiers, history, quick/replace, pictures, CLI, state and native `ui` window) is the single source of truth for every UI. Tests include fixture round-trips, splice invariants, bounded arbitrary-byte/truncation checks, CLI contracts, golden SVG/PNG renders and headless `ui.Scene` rendering.
 
@@ -28,8 +28,8 @@ File-mode Next slices 1 to 9 shipped in the original editor, in slice order as #
 ### Desktop first (current)
 - [x] Blood editor on the shared core: file-mode slices 1 to 8, undo and redo, search, quick layouts, headless tests, the CLI, and the agent skill. Full conversion from Rust + Rune completed 2026-12-22.
 - [x] Advantage360 Pro firmware safety gates (#32).
-- [x] Windows tests and the Windows build passed on GitHub-hosted runners before the Blood conversion; Blood v0.0.19 marks Windows experimental, so after the conversion the test matrix and release build are Ubuntu/macOS only until Windows is validated.
-- [ ] Windows check no longer allowed to fail, and added to branch protection (#45). The Blood conversion temporarily leaves Windows out of CI and release builds until it can be validated (Blood v0.0.19 marks Windows experimental).
+- [x] Windows tests and the Windows build passed on GitHub-hosted runners before the Blood conversion; Blood v0.0.24 marks Windows experimental, so after the conversion the test matrix and release build are Ubuntu/macOS only until Windows is validated.
+- [ ] Windows check no longer allowed to fail, and added to branch protection (#45). The Blood conversion temporarily leaves Windows out of CI and release builds until it can be validated (Blood v0.0.24 marks Windows experimental).
 - [x] `--version` (#43): reports the package version and the short git SHA.
 - [x] The git-derived versioning rule (#47): PATCH is the first-parent commit count from `src/version.blood`; `keyloom --version` and `script/version.sh` report it.
 - [ ] Early command-line release for Mac and Linux (Windows once validated) with checksums, plus an AUR package for Arch and Omarchy (#50).
@@ -305,7 +305,7 @@ Commit the keymap to a config repo, start that repo's firmware build, and downlo
 
 The CLI already inspects, edits, and renders the corpus. The window is an Advantage360 editor until a sibling `info.json` matches. After the Next bar, ship layouts for other boards the same way: geometry from that board's `info.json`, bindings from the file, grid only when the length does not match. The corpus files stay fixtures.
 
-The Windows tests and artifact passed before the Blood conversion; Blood v0.0.19 marks Windows experimental, so Windows is not built or tested after the conversion. Next: restore and validate a Windows build and check (#45), and publish a build a person can run without cloning the repo (#50).
+The Windows tests and artifact passed before the Blood conversion; Blood v0.0.24 marks Windows experimental, so Windows is not built or tested after the conversion. Next: restore and validate a Windows build and check (#45), and publish a build a person can run without cloning the repo (#50).
 
 ### Decisions that stay
 

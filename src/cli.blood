@@ -564,21 +564,35 @@ fn render(path: str, out: str, dry_run: bool) -> Result<Report, CliError> needs 
         .Ok(l) => l
         .Err(e) => return .Err(e)
     }
-    let pic = match keymap_picture(keymap, layout) {
-        .Ok(p) => p
-        .Err(e) => return .Err(failed(e.message))
-    }
     let format = match extension_of(out) {
         .Some(ext) => if ext == "svg" { "svg" } else if ext == "png" { "png" } else { return .Err(usage("render --out must end in .svg or .png")) }
         .None => return .Err(usage("render --out must end in .svg or .png"))
     }
-    let bytes: u64 = if format == "svg" { pic.svg.len() } else { pic.png.len() }
+    let width: u32 = 0
+    let height: u32 = 0
+    let bytes: u64 = 0
     let wrote = false
-    if !dry_run {
-        let res = if format == "svg" { write_text_file(out, pic.svg) } else { write_bytes(out, pic.png) }
-        match res {
-            .Ok(_) => { wrote = true }
-            .Err(e) => return .Err(failed(e.message))
+    if format == "svg" {
+        let pic = draw_svg(keymap, layout) catch { e => return .Err(failed(e.message)) }
+        width = pic.width
+        height = pic.height
+        bytes = pic.svg.len()
+        if !dry_run {
+            match write_text_file(out, pic.svg) {
+                .Ok(_) => { wrote = true }
+                .Err(e) => return .Err(failed(e.message))
+            }
+        }
+    } else {
+        let pic = draw_png(keymap, layout) catch { e => return .Err(failed(e.message)) }
+        width = pic.width
+        height = pic.height
+        bytes = pic.png.len()
+        if !dry_run {
+            match write_bytes(out, pic.png) {
+                .Ok(_) => { wrote = true }
+                .Err(e) => return .Err(failed(e.message))
+            }
         }
     }
     let fields = Vec.new<(str, Json)>()
@@ -588,17 +602,13 @@ fn render(path: str, out: str, dry_run: bool) -> Result<Report, CliError> needs 
     fields_push(mut fields, "out", jstr(display_path(out)))
     fields_push(mut fields, "format", jstr(format))
     fields_push(mut fields, "layers", jint(keymap.layers.len()))
-    fields_push(mut fields, "width", jint(pic.width.to_u64()))
-    fields_push(mut fields, "height", jint(pic.height.to_u64()))
+    fields_push(mut fields, "width", jint(width.to_u64()))
+    fields_push(mut fields, "height", jint(height.to_u64()))
     fields_push(mut fields, "bytes", jint(bytes))
     fields_push(mut fields, "dry_run", jbool(dry_run))
     fields_push(mut fields, "wrote", jbool(wrote))
     let human = if dry_run { "dry-run: ${bytes} bytes of ${format}" } else { "wrote ${out}" }
     .Ok(Report { value: jobj(fields), human })
-}
-
-fn keymap_picture(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Result<Picture, RenderError> {
-    .Ok(draw(keymap, layout) catch { e => return .Err(e) })
 }
 
 fn import(dir: str, out: Option<str>, dry_run: bool) -> Result<Report, CliError> needs { std.sys.Fs } {
@@ -684,7 +694,7 @@ fn resolve_key(
             .Some(l) => if index < l.keys.len() { l.keys[index].legend.clone() } else { "" }
             .None => ""
         }
-        let parts = split_whitespace(binding)
+        let parts = split_whitespace(with_comments_removed(binding))
         let token = if parts.len() > 1 { parts[1].clone() } else { "" }
         if std.text.lower(binding) == needle || std.text.lower(label) == needle
             || std.text.lower(legend) == needle || std.text.lower(token) == needle {
@@ -836,9 +846,9 @@ fn read_layout(keymap: str) -> Result<Option<PhysicalLayout>, CliError> needs { 
         .Some(p) => p
         .None => return .Ok(.None)
     }
-    let text = match read_text_file(info) {
-        .Ok(t) => t
-        .Err(e) => return .Err(failed(e.message))
+    let text = std.sys.Fs.read_text(info) catch {
+        std.sys.IoError { .. } => return .Err(failed("could not read ${info}"))
+        std.Malformed { .. } => return .Err(failed("layout JSON is invalid: bad UTF-8"))
     }
     let parsed = PhysicalLayout.parse(text) catch { e => return .Err(failed(e.message())) }
     .Ok(.Some(parsed))

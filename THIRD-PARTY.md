@@ -4,11 +4,11 @@ keyloom is MIT. Nothing in this repository is copied from zmk.dev.
 
 ## Blood
 
-Keyloom is written in [Blood](https://blood-lang.org/) v0.0.19 (MIT, Copyright (c) 2026 Anomaly). `package.lock` pins the Blood packages used by the build:
+Keyloom is written in [Blood](https://blood-lang.org/) v0.0.24 (MIT, Copyright (c) 2026 Anomaly). `package.lock` pins the Blood packages used by the build:
 
 | Package | Source | License |
 | --- | --- | --- |
-| `ui`, `ui.app`, `abi`, `ui.authority`, `ui.doc`, `ui.handoff`, `ui.render_plan`, `ui.tokens` | [anomalyco/blood](https://github.com/anomalyco/blood) `pkg/` at tag `v0.0.19` | MIT (Copyright (c) 2026 Anomaly) |
+| `abi`, `color`, `gpu`, `motion`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.handoff`, `ui.render_plan`, `ui.tokens` | [anomalyco/blood](https://github.com/anomalyco/blood) `pkg/` at tag `v0.0.24` | MIT (Copyright (c) 2026 Anomaly) |
 
 The `ui` package links native desktop shell code from its own package tree. On Linux that includes optional Wayland/XCB/xkbcommon, Vulkan/wgpu, FreeType/HarfBuzz and DBus system libraries; on macOS AppKit/Metal/CoreText/CoreGraphics/ImageIO; on Windows D3D12/DirectWrite/DComp/IMM32/UIA. Binaries built with Blood also carry the notices in the compiler toolchain's `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`.
 

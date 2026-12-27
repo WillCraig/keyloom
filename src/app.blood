@@ -176,9 +176,8 @@ fn field_input_last(mut v: ui.View<Msg>, field: FieldId) {
     })
 }
 
-fn rotated_point(cx: f32, cy: f32, dx: f32, dy: f32, radians: f32) -> (f32, f32) {
-    let (s, c) = std.f32.sin_cos(radians)
-    (cx + c * dx - s * dy, cy + s * dx + c * dy)
+fn rotated_point(cx: f32, cy: f32, dx: f32, dy: f32, sin_v: f32, cos_v: f32) -> (f32, f32) {
+    (cx + cos_v * dx - sin_v * dy, cy + sin_v * dx + cos_v * dy)
 }
 
 pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
@@ -355,8 +354,7 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
                         while index < ed.layout.len() {
                             if ed.layout.key_center(index) is .Some((cx, cy)) {
                                 let key = ed.layout.keys[index]
-                                let (label, plain) = ed.keyword_for(index)
-                                let _ = plain
+                                let label = ed.keycap_label(index)
                                 let chosen = ed.selected == .Some(index)
                                 let width = key.w * unit - GAP
                                 let height = key.h * unit - GAP
@@ -367,17 +365,18 @@ pub fn draw_state(s: Keyloom, mut v: ui.View<Msg>) {
                                     let top = center_y - height / 2.0
                                     if key.rotation_deg != 0.0 {
                                         let radians = key.rotation_deg * (std.f32.PI / 180.0)
+                                        let (sin_v, cos_v) = std.f32.sin_cos(radians)
                                         let outer = [
-                                            rotated_point(center_x, center_y, -width / 2.0, -height / 2.0, radians),
-                                            rotated_point(center_x, center_y, width / 2.0, -height / 2.0, radians),
-                                            rotated_point(center_x, center_y, width / 2.0, height / 2.0, radians),
-                                            rotated_point(center_x, center_y, -width / 2.0, height / 2.0, radians)
+                                            rotated_point(center_x, center_y, -width / 2.0, -height / 2.0, sin_v, cos_v),
+                                            rotated_point(center_x, center_y, width / 2.0, -height / 2.0, sin_v, cos_v),
+                                            rotated_point(center_x, center_y, width / 2.0, height / 2.0, sin_v, cos_v),
+                                            rotated_point(center_x, center_y, -width / 2.0, height / 2.0, sin_v, cos_v)
                                         ]
                                         let inner = [
-                                            rotated_point(center_x, center_y, -width / 2.0 + 1.0, -height / 2.0 + 1.0, radians),
-                                            rotated_point(center_x, center_y, width / 2.0 - 1.0, -height / 2.0 + 1.0, radians),
-                                            rotated_point(center_x, center_y, width / 2.0 - 1.0, height / 2.0 - 1.0, radians),
-                                            rotated_point(center_x, center_y, -width / 2.0 + 1.0, height / 2.0 - 1.0, radians)
+                                            rotated_point(center_x, center_y, -width / 2.0 + 1.0, -height / 2.0 + 1.0, sin_v, cos_v),
+                                            rotated_point(center_x, center_y, width / 2.0 - 1.0, -height / 2.0 + 1.0, sin_v, cos_v),
+                                            rotated_point(center_x, center_y, width / 2.0 - 1.0, height / 2.0 - 1.0, sin_v, cos_v),
+                                            rotated_point(center_x, center_y, -width / 2.0 + 1.0, height / 2.0 - 1.0, sin_v, cos_v)
                                         ]
                                         let border = if chosen { c_accent() } else { c_key_edge() }
                                         let fill = if chosen { c_key_chosen() } else { c_key() }
@@ -544,6 +543,7 @@ fn update_state(mut k: Keyloom, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cm
                 .Search => k.editor.search.apply_change(change)
                 .Binding => k.editor.binding.apply_change(change)
             }
+            if field is .Search { EditorState.refresh_search_picks(mut k.editor) }
         }
         .FocusGained { target } => { k.last_focus = target }
         .WelcomeOpen => {

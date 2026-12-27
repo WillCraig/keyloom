@@ -15,7 +15,7 @@ Keyloom's pull-request suite runs on GitHub-hosted runners. `bash script/test.sh
 
 ## Linux native link note
 
-Blood's native link passes Clang `-fno-gnu-inline-asm` and `-std=c23`. The `ui` package's Linux shell records `.deplibs` with GNU inline assembly, so on Linux the scripts set `BLOOD_CC=script/blood-cc.sh`, which drops `-fno-gnu-inline-asm` and maps `-std=c23` to `-std=gnu23`. `script/linux-gui-deps.sh --link-only` installs Clang and the desktop libraries; the default (no-flag) run also installs wgpu-native v29 headers and `libwgpu_native.so` into `/usr/local` so the native renderer builds. macOS links with Xcode's Clang and AppKit frameworks. Windows is not part of the current test matrix because Blood v0.0.19 marks it experimental.
+Blood's native link passes Clang `-fno-gnu-inline-asm` and `-std=c23`. Blood v0.0.24's `ui` package uses asm-free Linux `.blood.deplibs`, so the default Clang driver builds and links `keyloom` without a wrapper script. `script/linux-gui-deps.sh --link-only` installs Clang and the desktop libraries; the default (no-flag) run also installs wgpu-native v29 headers and `libwgpu_native.so` into `/usr/local` so the native renderer builds. macOS links with Xcode's Clang and AppKit frameworks. Windows is not part of the current test matrix because Blood v0.0.24 marks it experimental.
 
 ## What this suite does not claim
 

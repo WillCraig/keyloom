@@ -2,13 +2,13 @@
 
 Native editor for ZMK `.keymap` files. The first board is the Kinesis Advantage360 Pro.
 
-Keyloom is a [Blood](https://github.com/anomalyco/blood) app for **Mac and Linux** (Blood v0.0.19 marks Windows experimental, so Windows is not a tested build yet): a native Blood `ui` window plus the `keyloom` command line, both on the byte-preserving core in `src/`. This branch converted the app from Rust + Rune to Blood v0.0.19; see [`docs/blood-conversion.md`](docs/blood-conversion.md). **iPad is deferred, not dropped.** The SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch, which is kept, and comes back after the desktop app and an early command-line release. See [`ROADMAP.md`](ROADMAP.md) for the plan and current status.
+Keyloom is a [Blood](https://github.com/anomalyco/blood) app for **Mac and Linux** (Blood v0.0.24 marks Windows experimental, so Windows is not a tested build yet): a native Blood `ui` window plus the `keyloom` command line, both on the byte-preserving core in `src/`. This branch converted the app from Rust + Rune to Blood v0.0.24; see [`docs/blood-conversion.md`](docs/blood-conversion.md). **iPad is deferred, not dropped.** The SwiftUI iPad/Mac app is paused on the `swiftui-apple` branch, which is kept, and comes back after the desktop app and an early command-line release. See [`ROADMAP.md`](ROADMAP.md) for the plan and current status.
 
 Milestone 1 opens a real Adv360 keymap, draws both halves from `info.json`, and saves a binding by splicing that span. The rest of the file, including comments and `#include` lines, stays byte for byte. Live ZMK Studio, firmware building, and `.uf2` bootloader flashing are deferred; see the ROADMAP.
 
 ## Build
 
-Requirements: Blood v0.0.19 (`~/.blood/bin/blood`), Clang 16+, and the Linux libraries from `script/linux-gui-deps.sh` (Wayland, XCB, Vulkan, xkbcommon, FreeType, HarfBuzz). With no flags, the script also installs the wgpu-native v29 headers and shared library into `/usr/local` so the native `ui` renderer builds and opens a real window; `--link-only` skips the renderer and runtime packages for headless CI. On Linux, Blood's native C link passes `-fno-gnu-inline-asm` and `-std=c23`; the `ui` package's Linux shell records `.deplibs` with GNU assembly, so `script/blood-cc.sh` wraps Clang and `script/test.sh` / `script/smoke.sh` select it automatically.
+Requirements: Blood v0.0.24 (`~/.blood/bin/blood`), Clang 16+, and the Linux libraries from `script/linux-gui-deps.sh` (Wayland, XCB, Vulkan, xkbcommon, FreeType, HarfBuzz). With no flags, the script also installs the wgpu-native v29 headers and shared library into `/usr/local` so the native `ui` renderer builds and opens a real window; `--link-only` skips the renderer and runtime packages for headless CI. Blood v0.0.24's `ui` package uses asm-free Linux `.blood.deplibs`, so the default Clang driver builds and links keyloom without a compiler wrapper.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"

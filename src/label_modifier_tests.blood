@@ -123,4 +123,12 @@ test "modifier row writes tap, sticky and hold-then-tap one binding at a time" {
     let f13 = KeymapFile.parse(commented)?
     let _ = f13.apply_modifier(0, 0, ModifierSet.only(0), .Tap)?
     assert f13.binding(0, 0) == .Some("&kp LS(Q)")
+
+    // `&kpfoo` is a macro name, not a plain `&kp` binding.
+    let f14 = KeymapFile.parse(source)?
+    f14.replace_binding(0, 0, "&kpfoo Q")?
+    let before14 = f14.source.clone()
+    let o14 = f14.apply_modifier(0, 0, ModifierSet.only(0), .Tap)?
+    assert o14 is .Kept { message: "The raw field is the editor for that binding." }
+    assert f14.source == before14
 }
