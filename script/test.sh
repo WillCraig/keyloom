@@ -10,9 +10,6 @@ cd "$root"
 unset DISPLAY || true
 unset WAYLAND_DISPLAY || true
 export PATH="$HOME/.blood/bin:$PATH"
-if [[ "$(uname -s)" == "Linux" && -z "${BLOOD_CC:-}" ]]; then
-  export BLOOD_CC="$root/script/blood-cc.sh"
-fi
 
 blood pkg fetch
 blood check

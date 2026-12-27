@@ -17,7 +17,7 @@ const MODIFIER_ROWS: [Modifier; 8] = [
     Modifier { keycode: "RGUI", wrap: "RG", label: "Right Gui" },
 ]
 
-fn clone_modifier(m: Modifier) -> Modifier {
+priv fn clone_modifier(m: Modifier) -> Modifier {
     Modifier { keycode: m.keycode.clone(), wrap: m.wrap.clone(), label: m.label.clone() }
 }
 

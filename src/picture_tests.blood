@@ -37,20 +37,25 @@ test "adler and crc match known vectors" {
 test "one key renders to svg and png" {
     let keymap = KeymapFile.parse("/ { keymap { compatible = \"zmk,keymap\"; base { bindings = < &kp Q >; }; }; };")?
     let layout = PhysicalLayout.parse("{\"layouts\":{\"LAYOUT\":{\"layout\":[{\"label\":\"Q\",\"x\":0,\"y\":0,\"w\":1,\"h\":1}]}}}")?
-    let pic = draw(keymap, .Some(layout))?
-    assert pic.svg.contains("<svg")
-    assert pic.svg.contains(">Q</text>")
-    assert pic.svg.contains("#2a2833")
-    assert pic.png.len() > 8
-    assert pic.png[0] == 0x89 && pic.png[1] == 0x50
-    assert pic.width == 60 && pic.height == 82
+    let svg_pic = draw_svg(keymap, .Some(layout))?
+    let layout_png = PhysicalLayout.parse("{\"layouts\":{\"LAYOUT\":{\"layout\":[{\"label\":\"Q\",\"x\":0,\"y\":0,\"w\":1,\"h\":1}]}}}")?
+    let png_pic = draw_png(keymap, .Some(layout_png))?
+    assert svg_pic.svg.contains("<svg")
+    assert svg_pic.svg.contains(">Q</text>")
+    assert svg_pic.svg.contains("#2a2833")
+    assert png_pic.png.len() > 8
+    assert png_pic.png[0] == 0x89 && png_pic.png[1] == 0x50
+    assert svg_pic.width == 60 && svg_pic.height == 82
+    assert png_pic.width == 60 && png_pic.height == 82
     // rotated key keeps its legend upright
     let keymap2 = KeymapFile.parse("/ { keymap { base { bindings = < &kp Q >; }; }; };")?
     let layout2 = PhysicalLayout.parse("{\"layouts\":{\"LAYOUT\":{\"layout\":[{\"label\":\"Q\",\"x\":1,\"y\":1,\"w\":1,\"h\":1,\"r\":20,\"rx\":1.5,\"ry\":1.5}]}}}")?
-    let pic2 = draw(keymap2, .Some(layout2))?
-    assert pic2.svg.contains("rotate(20 ")
-    assert pic2.svg.contains(">Q</text>")
-    assert pic2.png.len() > 8
+    let svg_pic2 = draw_svg(keymap2, .Some(layout2))?
+    let layout2_png = PhysicalLayout.parse("{\"layouts\":{\"LAYOUT\":{\"layout\":[{\"label\":\"Q\",\"x\":1,\"y\":1,\"w\":1,\"h\":1,\"r\":20,\"rx\":1.5,\"ry\":1.5}]}}}")?
+    let png_pic2 = draw_png(keymap2, .Some(layout2_png))?
+    assert svg_pic2.svg.contains("rotate(20 ")
+    assert svg_pic2.svg.contains(">Q</text>")
+    assert png_pic2.png.len() > 8
 }
 
 test "stock and mouse render to the existing golden svg and png" {
@@ -58,18 +63,21 @@ test "stock and mouse render to the existing golden svg and png" {
         for entry in [["adv360/stock.keymap", "stock"], ["adv360/mouse.keymap", "mouse"]] {
             let kmap = KeymapFile.parse(pic_fixture("fixtures/${entry[0]}")?)?
             let layout = PhysicalLayout.parse(pic_fixture("fixtures/adv360/info.json")?)?
-            let pic = draw(kmap, .Some(layout))?
+            let svg_pic = draw_svg(kmap, .Some(layout))?
+            let layout_png = PhysicalLayout.parse(pic_fixture("fixtures/adv360/info.json")?)?
+            let png_pic = draw_png(kmap, .Some(layout_png))?
             let snap = pic_fixture("tests/snapshots/render_golden__${entry[1]}_layout_svg.snap")?
             let marker = "\n---\n"
             let idx = snap.find(marker)?
             let expected = snap[idx + marker.len()..].clone()
-            assert pic.svg == expected
+            assert svg_pic.svg == expected
+            assert svg_pic.width == png_pic.width && svg_pic.height == png_pic.height
             let expected_manifest = if entry[1] == "stock" {
                 "width=536\nheight=2072\nsvg_bytes=71960\npng_bytes=3334166\npng_fnv=3b89de35234b3dc3\n"
             } else {
                 "width=536\nheight=2072\nsvg_bytes=71979\npng_bytes=3334166\npng_fnv=3b89de35234b3dc3\n"
             }
-            let manifest = "width=${pic.width}\nheight=${pic.height}\nsvg_bytes=${pic.svg.len()}\npng_bytes=${pic.png.len()}\npng_fnv=${hex16(fnv64(pic.png))}\n"
+            let manifest = "width=${svg_pic.width}\nheight=${svg_pic.height}\nsvg_bytes=${svg_pic.svg.len()}\npng_bytes=${png_pic.png.len()}\npng_fnv=${hex16(fnv64(png_pic.png))}\n"
             assert manifest == expected_manifest
         }
     }

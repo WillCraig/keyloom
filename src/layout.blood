@@ -109,7 +109,7 @@ pub fn PhysicalLayout.key_center(l: PhysicalLayout, index: u64) -> Option<(f32, 
     .Some(rotate_clockwise(center, (key.origin_x, key.origin_y), key.rotation_deg))
 }
 
-fn rotated_about(point: (f32, f32), origin: (f32, f32), sin_v: f32, cos_v: f32) -> (f32, f32) {
+priv fn rotated_about(point: (f32, f32), origin: (f32, f32), sin_v: f32, cos_v: f32) -> (f32, f32) {
     let dx = point.0 - origin.0
     let dy = point.1 - origin.1
     (origin.0 + cos_v * dx - sin_v * dy, origin.1 + sin_v * dx + cos_v * dy)

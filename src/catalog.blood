@@ -20,7 +20,6 @@ pub fn KeyAction.clone_action(a: KeyAction) -> KeyAction {
     }
 }
 
-
 const CATALOG_ROWS: [KeyAction; 78] = [
     KeyAction { binding: "&kp BSPC", title: "Backspace", detail: "Deletes the character before the cursor. Also called Bksp.", legend: "Bksp", group: "Editing", featured: true },
     KeyAction { binding: "&kp DEL", title: "Delete", detail: "Deletes the character after the cursor.", legend: "Del", group: "Editing", featured: true },
@@ -102,13 +101,13 @@ const CATALOG_ROWS: [KeyAction; 78] = [
     KeyAction { binding: "&kp KP_DOT", title: "Keypad dot", detail: "The decimal point on the keypad layer.", legend: "K.", group: "Keypad", featured: false },
 ];
 
-fn rows_copy() -> Vec<KeyAction> {
+priv fn rows_copy() -> Vec<KeyAction> {
     let out = Vec.new<KeyAction>()
     for row in CATALOG_ROWS { out.push(KeyAction.clone_action(row)) }
     out
 }
 
-fn actions() -> Vec<KeyAction> {
+priv fn actions() -> Vec<KeyAction> {
     let actions = rows_copy()
     // Letters A through Z.
     let letter: u8 = 'A'
@@ -157,7 +156,7 @@ fn actions() -> Vec<KeyAction> {
     actions
 }
 
-fn featured_actions() -> Vec<KeyAction> {
+priv fn featured_actions() -> Vec<KeyAction> {
     let out = Vec.new<KeyAction>()
     for row in CATALOG_ROWS {
         if row.featured { out.push(KeyAction.clone_action(row)) }
@@ -165,27 +164,20 @@ fn featured_actions() -> Vec<KeyAction> {
     out
 }
 
-fn score_fields(
-    title: str,
-    detail: str,
-    legend: str,
-    binding: str,
-    query: str,
-    words: Vec<str>,
-) -> Option<u8> {
-    let blob = std.text.lower("${title} ${detail} ${legend} ${binding}")
+priv fn score_action(action: KeyAction, query: str, words: Vec<str>) -> Option<u8> {
+    let blob = std.text.lower("${action.title} ${action.detail} ${action.legend} ${action.binding}")
     for word in words {
         if !blob.contains(word) { return .None }
     }
-    let lower_title = std.text.lower(title)
-    let lower_legend = std.text.lower(legend)
+    let lower_title = std.text.lower(action.title)
+    let lower_legend = std.text.lower(action.legend)
     if lower_title == query { return .Some(0u8) }
     if lower_legend == query { return .Some(1u8) }
     if lower_title.starts_with(query) { return .Some(2u8) }
     .Some(3u8)
 }
 
-fn insert_found(
+priv fn insert_found(
     mut found: Vec<KeyAction>,
     mut ranks: Vec<u8>,
     action: KeyAction,
@@ -223,7 +215,7 @@ pub fn search_actions(query: str) -> Vec<KeyAction> {
     let found = Vec.new<KeyAction>()
     let ranks = Vec.new<u8>()
     for row in CATALOG_ROWS {
-        if score_fields(row.title, row.detail, row.legend, row.binding, q, words) is .Some(rank) {
+        if score_action(row, q, words) is .Some(rank) {
             insert_found(mut found, mut ranks, KeyAction.clone_action(row), rank)
         }
     }
@@ -231,62 +223,56 @@ pub fn search_actions(query: str) -> Vec<KeyAction> {
     let letter: u8 = 'A'
     while letter <= 'Z' {
         let ch = std.text.from_scalar(letter.to_u32())
-        let binding = "&kp ${ch}"
-        if score_fields(ch, "The letter ${ch}.", ch, binding, q, words) is .Some(rank) {
-            insert_found(mut found, mut ranks, KeyAction {
-                binding
-                title: ch.clone()
-                detail: "The letter ${ch}."
-                legend: ch.clone()
-                group: "Letters"
-                featured: false
-            }, rank)
+        let action = KeyAction {
+            binding: "&kp ${ch}"
+            title: ch.clone()
+            detail: "The letter ${ch}."
+            legend: ch.clone()
+            group: "Letters"
+            featured: false
+        }
+        if score_action(action, q, words) is .Some(rank) {
+            insert_found(mut found, mut ranks, action, rank)
         }
         letter += 1u8
     }
     for digit in 0..10u64 {
         let n = std.text.show(digit)
-        let detail = "The number ${n} on the number row."
-        let binding = "&kp N${n}"
-        if score_fields(n, detail, n, binding, q, words) is .Some(rank) {
-            insert_found(mut found, mut ranks, KeyAction {
-                binding
-                title: n.clone()
-                detail
-                legend: n.clone()
-                group: "Numbers"
-                featured: false
-            }, rank)
+        let number_action = KeyAction {
+            binding: "&kp N${n}"
+            title: n.clone()
+            detail: "The number ${n} on the number row."
+            legend: n.clone()
+            group: "Numbers"
+            featured: false
         }
-        let title = "Keypad ${n}"
-        let keypad_detail = "The number ${n} on the keypad layer."
-        let keypad_binding = "&kp KP_N${n}"
-        if score_fields(title, keypad_detail, n, keypad_binding, q, words) is .Some(rank) {
-            insert_found(mut found, mut ranks, KeyAction {
-                binding: keypad_binding
-                title
-                detail: keypad_detail
-                legend: n.clone()
-                group: "Keypad"
-                featured: false
-            }, rank)
+        if score_action(number_action, q, words) is .Some(rank) {
+            insert_found(mut found, mut ranks, number_action, rank)
+        }
+        let keypad_action = KeyAction {
+            binding: "&kp KP_N${n}"
+            title: "Keypad ${n}"
+            detail: "The number ${n} on the keypad layer."
+            legend: n.clone()
+            group: "Keypad"
+            featured: false
+        }
+        if score_action(keypad_action, q, words) is .Some(rank) {
+            insert_found(mut found, mut ranks, keypad_action, rank)
         }
     }
     for function in 1..=12u64 {
         let n = std.text.show(function)
-        let title = "F${n}"
-        let detail = "Function key F${n}."
-        let legend = "F${n}"
-        let binding = "&kp F${n}"
-        if score_fields(title, detail, legend, binding, q, words) is .Some(rank) {
-            insert_found(mut found, mut ranks, KeyAction {
-                binding
-                title
-                detail
-                legend
-                group: "Function"
-                featured: false
-            }, rank)
+        let action = KeyAction {
+            binding: "&kp F${n}"
+            title: "F${n}"
+            detail: "Function key F${n}."
+            legend: "F${n}"
+            group: "Function"
+            featured: false
+        }
+        if score_action(action, q, words) is .Some(rank) {
+            insert_found(mut found, mut ranks, action, rank)
         }
     }
     let out = Vec.new<KeyAction>()
@@ -299,7 +285,7 @@ pub fn search_actions(query: str) -> Vec<KeyAction> {
     out
 }
 
-fn generated_action_for_binding(binding: str) -> Option<KeyAction> {
+priv fn generated_action_for_binding(binding: str) -> Option<KeyAction> {
     if binding.len() == 5u64 && binding.starts_with("&kp ") {
         let b = binding.byte(4)
         if b >= 'A' && b <= 'Z' {
@@ -490,4 +476,10 @@ fn capitalize_first(text: str) -> str {
     out
 }
 
-pub fn catalog_actions() -> Vec<KeyAction> { actions() }
+test "every catalog binding passes binding validation" {
+    let source = "\n/ {\n    keymap {\n        compatible = \"zmk,keymap\";\n        default_layer {\n            display-name = \"Base\";\n            bindings = <&kp A>;\n        };\n    };\n};\n"
+    let file = KeymapFile.parse(source)?
+    for action in actions() {
+        file.replace_binding(0, 0, action.binding)?
+    }
+}

@@ -52,7 +52,7 @@ pub struct Pick {
     pub detail: str
 }
 
-fn picks_for_query(query: str) -> Vec<Pick> {
+priv fn picks_for_query(query: str) -> Vec<Pick> {
     let out = Vec.new<Pick>()
     let actions = search_actions(query)
     for action in move actions {
@@ -61,7 +61,7 @@ fn picks_for_query(query: str) -> Vec<Pick> {
     out
 }
 
-fn clone_picks(picks: Vec<Pick>) -> Vec<Pick> {
+priv fn clone_picks(picks: Vec<Pick>) -> Vec<Pick> {
     let out = Vec.new<Pick>()
     for p in picks {
         out.push(Pick { binding: p.binding.clone(), title: p.title.clone(), detail: p.detail.clone() })
@@ -419,7 +419,7 @@ pub fn EditorState.select_layer(mut e: EditorState, layer: u64) -> Option<str> {
     .None
 }
 
-fn sync_layer_name(mut e: EditorState) {
+priv fn sync_layer_name(mut e: EditorState) {
     e.layer_name.set(if e.layer < e.keymap.layers.len() {
         match e.keymap.layers[e.layer].display_name {
             .Some(d) => d.clone()
@@ -885,54 +885,6 @@ pub fn EditorState.keycap_label(e: EditorState, index: u64) -> str {
     } else {
         legend
     }
-}
-
-pub fn EditorState.keyword_for(e: EditorState, index: u64) -> (str, str) {
-    let aligned = EditorState.aligned(e)
-    let legend = if index < e.layout.keys.len() { e.layout.keys[index].legend.clone() } else { "" }
-    let binding: Option<str> = if aligned { e.keymap.binding(e.layer, index) } else { Option.None }
-    let label: str = if aligned {
-        match binding {
-            .Some(b) => key_label(b)
-            .None => ""
-        }
-    } else {
-        legend.clone()
-    }
-    let plain: str = if aligned {
-        match binding {
-            .Some(b) => {
-                let lbl = label.clone()
-                let raw = b.trim()
-                match action_for_binding(b) {
-                    .Some(a) => {
-                        if a.title.trim().len() > 0 {
-                            a.title
-                        } else if lbl.trim().len() > 0 {
-                            lbl
-                        } else if raw.len() > 0 {
-                            raw.clone()
-                        } else {
-                            "unbound"
-                        }
-                    }
-                    .None => if lbl.trim().len() > 0 {
-                        lbl
-                    } else if raw.len() > 0 {
-                        raw.clone()
-                    } else {
-                        "unbound"
-                    }
-                }
-            }
-            .None => "unbound"
-        }
-    } else if label.trim().len() == 0 {
-        "unbound"
-    } else {
-        label.clone()
-    }
-    (label, plain)
 }
 
 pub fn EditorState.binding_note(e: EditorState) -> Option<(str, str)> {

@@ -1,6 +1,6 @@
 # Blood conversion plan
 
-Blood v0.0.19 is installed at `~/.blood/bin/blood`. This branch converts
+Blood v0.0.24 is installed at `~/.blood/bin/blood`. This branch converts
 keyloom from Rust + Rune into one Blood package so the desktop window, the
 file-command CLI, the byte-preserving keymap core and the tests all come from
 `.blood` sources. The fixtures under `fixtures/` and the public data stay as
@@ -91,19 +91,17 @@ src/
   golden output remains comparable. The render and CLI golden snapshots in
   `tests/snapshots/` are referenced by the Blood tests.
 - **UI dependency:** `ui` + `ui.app` with the documented `allow_ffi` and
-  callback grant. Local Linux clang 23 needs a `-std=gnu23` compatibility
-  wrapper for the ui package's GNU `.deplibs` asm (environment note, not a
-  source change); Blood VM tests run without linking. Default builds on
-  supported toolchains use the normal `BLOOD_CC`.
+  callback grant. Blood v0.0.24's Linux `.deplibs` are asm-free, so the
+  default Clang driver links the native `ui` shell with no wrapper. Blood VM
+  tests run without linking.
 - **Version:** read git in `version.blood` (`git rev-list --first-parent
   --count`, baseline commit, `starting_patch`, MAJOR.MINOR from a checked-in
   constant/manifest). Fallback without git is `MAJOR.MINOR.0+unknown`, same as
   before. `--version` prints `keyloom X.Y.Z (sha)`.
 - **Done:** every phase checked by `blood test`, `blood check`, `blood lint`,
-  `blood build keyloom.main` (with local clang flag workaround documented),
-  fixture hashes unchanged, old CLI smoke cases green, and commit pushed on
-  `blood-conversion`.
+  `blood build keyloom.main`, fixture hashes unchanged, old CLI smoke cases
+  green, and commit pushed on `blood-conversion`.
 
-## Status (2026-12-22)
+## Status (2026-12-27)
 
-All six phases are complete on `blood-conversion`, and the follow-up parity pass closed the remaining UI and lint gaps. The resulting tree has one Blood package at the root (`package.blood`, `src/`), the `tools/firmware_scenarios` companion package, and no Rust/Cargo/Rune source. `bash script/test.sh` runs `blood check` and 50 Blood tests; `bash script/smoke.sh` passes against the built binary; the SVG/PNG golden compares match the pre-conversion snapshots byte for byte; the firmware scenario manifest and all seven keymaps match the pre-conversion Rust output byte for byte; `blood lint src tools` reports zero findings. All five inputs use `ui.TextField` (select-all on key click, IME preedit/commit, Enter-to-submit, field undo/clipboard and focus tracking), the board paints rotated thumb keycaps, and the close modal is a blocking Escape/outside-click dialog. On Linux the scripts select `script/blood-cc.sh` as `BLOOD_CC` so the `ui` package's GNU `.deplibs` asm compiles. A native window needs wgpu-native v29 headers and `libwgpu_native.so`; the default `script/linux-gui-deps.sh` installs them to `/usr/local`, while this conversion host had no write access there and `ui` built its stub renderer, so live-window verification remains a manual/CI follow-up. Windows is left out of the headless test matrix and release build because Blood v0.0.19 marks Windows experimental.
+All six phases are complete on `blood-conversion`, and the follow-up parity pass closed the remaining UI and lint gaps. The tree has one Blood package at the root (`package.blood`, `src/`), the `tools/firmware_scenarios` companion package, and no Rust/Cargo/Rune source. Blood packages were upgraded to v0.0.24 on 2026-12-27, which also removed the Linux `BLOOD_CC` wrapper workaround. `bash script/test.sh` runs `blood check` and 57 Blood tests; `bash script/smoke.sh` passes against the built binary; the SVG/PNG golden compares match the pre-conversion snapshots byte for byte; the firmware scenario manifest and all seven keymaps match the pre-conversion Rust output byte for byte; `blood lint src tools` reports zero findings. All five inputs use `ui.TextField` (select-all on key click, IME preedit/commit, Enter-to-submit, field undo/clipboard and focus tracking), the board paints rotated thumb keycaps, and the close modal is a blocking Escape/outside-click dialog. A native window needs wgpu-native v29 headers and `libwgpu_native.so`; the default `script/linux-gui-deps.sh` installs them to `/usr/local`, while the conversion host had no write access there and `ui` built its stub renderer, so live-window verification remains a manual/CI follow-up. Windows is left out of the headless test matrix and release build because Blood v0.0.24 marks Windows experimental.

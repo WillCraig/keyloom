@@ -35,13 +35,6 @@ struct Canvas {
     keys: Vec<KeyBox>
 }
 
-pub struct Picture {
-    pub svg: str
-    pub png: Vec<u8>
-    pub width: u32
-    pub height: u32
-}
-
 pub struct SvgPicture {
     pub svg: str
     pub width: u32
@@ -52,13 +45,6 @@ pub struct PngPicture {
     pub png: Vec<u8>
     pub width: u32
     pub height: u32
-}
-
-pub fn draw(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Picture fails { RenderError } {
-    let canvas = layout_canvas(keymap, layout)?
-    let svg = to_svg(canvas)
-    let png = to_png(canvas)
-    Picture { svg, png, width: canvas.width, height: canvas.height }
 }
 
 pub fn draw_svg(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> SvgPicture fails { RenderError } {

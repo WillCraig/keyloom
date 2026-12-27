@@ -66,9 +66,7 @@ test "state select edit move and undo on stock keymap" {
     // keywords and notes
     e.select_layer(0)
     e.select_key(0)
-    let (label, plain) = e.keyword_for(0)
-    assert label == "="
-    assert plain == "Equals"
+    assert e.keycap_label(0) == "="
     assert e.binding_note() is .Some(("Equals", "The equals sign."))
     e.binding.set("&sk LSHFT")
     assert e.binding_note() is .Some(("Sticky left shift", "Press once for Left Shift instead of holding it; it applies to the next key."))

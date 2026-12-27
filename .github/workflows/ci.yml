@@ -32,15 +32,11 @@ jobs:
         run: bash script/linux-gui-deps.sh --link-only
       - name: Blood check
         shell: bash
-        env:
-          BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
         run: |
           blood pkg fetch
           blood check
       - name: Blood lint (project sources)
         shell: bash
-        env:
-          BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
         run: |
           output="$(blood lint src tools)"
           echo "$output"
@@ -70,8 +66,6 @@ jobs:
         run: bash script/linux-gui-deps.sh --link-only
       - name: Build keyloom
         shell: bash
-        env:
-          BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
         run: |
           blood pkg fetch
           blood build keyloom.main -o keyloom
@@ -199,8 +193,6 @@ jobs:
         run: bash script/linux-gui-deps.sh --link-only
       - name: Generate Keyloom firmware scenarios
         shell: bash
-        env:
-          BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
         run: |
           blood pkg fetch
           blood build firmware_scenarios.main -o target/firmware-scenarios-bin
@@ -262,8 +254,6 @@ jobs:
         run: bash script/linux-gui-deps.sh --link-only
       - name: Generate Keyloom firmware scenarios
         shell: bash
-        env:
-          BLOOD_CC: ${{ github.workspace }}/script/blood-cc.sh
         run: |
           blood pkg fetch
           blood build firmware_scenarios.main -o target/firmware-scenarios-bin
