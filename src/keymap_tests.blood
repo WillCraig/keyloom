@@ -169,6 +169,18 @@ test "layer reachability notices follow layer switching bindings" {
     assert n3.warning() == .Some("There is no path back to the base layer.")
 }
 
+test "commented bindings can be edited while keeping comments inside the span" {
+    let source = "/ { keymap { base { bindings = < &kp /* why */ A &bt BT_SEL /*c*/ 0 >; }; }; };"
+    let file = KeymapFile.parse(source)?
+    assert file.binding(0, 0) == .Some("&kp /* why */ A")
+    file.replace_binding(0, 0, "&kp /* yes */ Q")?
+    assert file.binding(0, 0) == .Some("&kp /* yes */ Q")
+    assert file.source.contains("/* yes */")
+    file.replace_binding(0, 1, "&bt BT_SEL /*p*/ 2")?
+    assert file.binding(0, 1) == .Some("&bt BT_SEL /*p*/ 2")
+    assert file.source.contains("/*p*/")
+}
+
 test "replace_bindings writes many keys atomically or none" {
     let source = "/ { keymap { base { bindings = < &kp A &kp B &kp C >; }; }; };"
     let file = KeymapFile.parse(source)?

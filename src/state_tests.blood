@@ -148,7 +148,33 @@ test "state previews modifiers layers and replace" {
     let before = g.keymap.source.clone()
     g.apply_rename()
     assert g.keymap.source == before
-    assert g.status.contains("binding")
+    assert g.status.contains("layer name")
+
+    // undo/redo clear stale quick previews and refresh the layer-name field
+    let u = state_stock()?
+    u.select_layer(4)
+    u.apply_fill(0)
+    u.layer_name.set("Nav")
+    u.apply_rename()
+    assert u.keymap.layers[4].display_name == .Some("Nav")
+    u.undo()
+    assert u.keymap.layers[4].display_name == .Some("Red")
+    assert u.layer_name.value == "Red"
+    u.redo()
+    assert u.keymap.layers[4].display_name == .Some("Nav")
+    assert u.layer_name.value == "Nav"
+    u.undo()
+    u.undo()
+    assert u.keymap.layers[4].reserved
+    let p = state_stock()?
+    p.select_key(0)
+    p.binding.set("&kp Q")
+    assert p.commit_field()
+    p.preview_transparent()
+    assert p.preview is .Some(_)
+    p.undo()
+    assert p.preview is .None
+    assert p.keymap.binding(0, 0) == .Some("&kp EQUAL")
 
     // search picks and apply first
     let s = state_stock()?
@@ -230,6 +256,21 @@ test "state open save close prompt and guide flag" {
         e2.save()
         assert e2.status.contains("Save failed:")
         assert e2.status.contains("The file was not written.")
+
+        // reload from disk reads the current file bytes, not the stale snapshot
+        let reload_path = std.path.join(dir, "reload.keymap")
+        std.sys.write_text(reload_path, bundled_stock())?
+        let r = open_state(reload_path)?
+        r.select_key(0)
+        r.binding.set("&kp Q")
+        assert r.commit_field()
+        let external = KeymapFile.parse(bundled_stock())?
+        external.replace_binding(0, 0, "&kp Z")?
+        std.sys.write_text(reload_path, external.source)?
+        r.reload_from_disk()
+        assert r.replacement is .Some(_)
+        r.apply_replace()
+        assert r.keymap.binding(0, 0) == .Some("&kp Z")
 
         // guide dismiss writes a sibling flag
         let g = open_state(bare)?

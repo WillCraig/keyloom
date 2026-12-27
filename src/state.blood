@@ -52,6 +52,23 @@ pub struct Pick {
     pub detail: str
 }
 
+fn picks_for_query(query: str) -> Vec<Pick> {
+    let out = Vec.new<Pick>()
+    let actions = search_actions(query)
+    for action in move actions {
+        out.push(Pick { binding: action.binding, title: action.title, detail: action.detail })
+    }
+    out
+}
+
+fn clone_picks(picks: Vec<Pick>) -> Vec<Pick> {
+    let out = Vec.new<Pick>()
+    for p in picks {
+        out.push(Pick { binding: p.binding.clone(), title: p.title.clone(), detail: p.detail.clone() })
+    }
+    out
+}
+
 pub struct PendingReplace {
     pub preview: ReplacePreview
     pub source: str
@@ -71,6 +88,8 @@ pub struct EditorState {
     pub layer_name: ui.TextField
     pub search: ui.TextField
     pub replace_path: ui.TextField
+    pub pick_query: str
+    pub picks: Vec<Pick>
     pub status: str
     pub show_guide: bool
     pub close_prompt: bool
@@ -117,6 +136,8 @@ pub fn EditorState.from_source(path: str, source: str) -> EditorState fails { Pa
         layer_name: field_with(initial_name)
         search: ui.TextField {}
         replace_path: ui.TextField {}
+        pick_query: ""
+        picks: picks_for_query("")
         status: ""
         show_guide: true
         close_prompt: false
@@ -153,6 +174,8 @@ pub fn EditorState.open(path: str) -> Result<EditorState, str> needs { std.sys.F
         layer_name: field_with(initial_name)
         search: ui.TextField {}
         replace_path: ui.TextField {}
+        pick_query: ""
+        picks: picks_for_query("")
         status: ""
         show_guide: !guide_is_dismissed(path)
         close_prompt: false
@@ -194,6 +217,8 @@ pub fn Keyloom.dummy_editor() -> EditorState {
         layer_name: field_with("")
         search: ui.TextField {}
         replace_path: ui.TextField {}
+        pick_query: ""
+        picks: picks_for_query("")
         status: ""
         show_guide: false
         close_prompt: false
@@ -227,13 +252,6 @@ pub fn Keyloom.welcome_open_typed(mut k: Keyloom) -> Option<str> needs { std.sys
     if text.len() == 0 {
         k.welcome.status = "Type a keymap path."
         return .None
-    }
-    match prepare_open(text) {
-        .Ok(_) => {}
-        .Err(message) => {
-            k.welcome.status = message
-            return .None
-        }
     }
     match EditorState.open(text) {
         .Ok(editor) => {
@@ -397,15 +415,19 @@ pub fn EditorState.select_layer(mut e: EditorState, layer: u64) -> Option<str> {
     e.selected = .None
     e.preview = .None
     e.mods = ModifierSet.new()
-    e.layer_name.set(if layer < e.keymap.layers.len() {
-        match e.keymap.layers[layer].display_name {
+    sync_layer_name(mut e)
+    .None
+}
+
+fn sync_layer_name(mut e: EditorState) {
+    e.layer_name.set(if e.layer < e.keymap.layers.len() {
+        match e.keymap.layers[e.layer].display_name {
             .Some(d) => d.clone()
             .None => ""
         }
     } else {
         ""
     })
-    .None
 }
 
 fn show_preview(mut e: EditorState, preview: QuickPreview) {
@@ -518,10 +540,11 @@ pub fn EditorState.replace_with_stock(mut e: EditorState) {
     offer_replace(mut e, candidate, BUNDLED_STOCK_SOURCE.clone())
 }
 
-pub fn EditorState.reload_from_disk(mut e: EditorState) {
-    let candidate = KeymapFile.parse(e.disk) catch {
-        err => {
-            e.status = EditorState.report(e, "Replace failed: ${err.message()}. The file was not written.")
+pub fn EditorState.reload_from_disk(mut e: EditorState) needs { std.sys.Fs } {
+    let candidate = match parse_keymap_file(e.path) {
+        .Ok(file) => file,
+        .Err(message) => {
+            e.status = EditorState.report(e, "Replace failed: ${message}. The file was not written.")
             return
         }
     }
@@ -579,14 +602,7 @@ pub fn EditorState.reset_after_replace(mut e: EditorState) {
     e.selected = .None
     e.preview = .None
     e.mods = ModifierSet.new()
-    e.layer_name.set(if e.layer < e.keymap.layers.len() {
-        match e.keymap.layers[e.layer].display_name {
-            .Some(d) => d.clone()
-            .None => ""
-        }
-    } else {
-        ""
-    })
+    sync_layer_name(mut e)
     e.binding.set("")
 }
 
@@ -735,13 +751,17 @@ pub fn EditorState.keep_open(mut e: EditorState) {
 }
 
 pub fn EditorState.search_matches(e: EditorState) -> Vec<Pick> {
-    let out = Vec.new<Pick>()
     let live_search = field_live(e.search)
-    let actions = search_actions(live_search)
-    for action in move actions {
-        out.push(Pick { binding: action.binding, title: action.title, detail: action.detail })
+    if live_search == e.pick_query {
+        return clone_picks(e.picks)
     }
-    out
+    picks_for_query(live_search)
+}
+
+pub fn EditorState.refresh_search_picks(mut e: EditorState) {
+    let query = field_live(e.search)
+    e.pick_query = query.clone()
+    e.picks = picks_for_query(query)
 }
 
 pub fn EditorState.apply_first(mut e: EditorState) {
@@ -787,7 +807,9 @@ pub fn EditorState.undo(mut e: EditorState) {
         match step {
             .Restored => {
                 e.replacement = .None
+                e.preview = .None
                 EditorState.clamp_layer(mut e)
+                sync_layer_name(mut e)
                 EditorState.refresh_binding(mut e)
                 e.status = EditorState.report(e, "Undone")
             }
@@ -813,7 +835,9 @@ pub fn EditorState.redo(mut e: EditorState) {
         match step {
             .Restored => {
                 e.replacement = .None
+                e.preview = .None
                 EditorState.clamp_layer(mut e)
+                sync_layer_name(mut e)
                 EditorState.refresh_binding(mut e)
                 e.status = EditorState.report(e, "Redone")
             }
@@ -851,6 +875,18 @@ pub fn EditorState.aligned(e: EditorState) -> bool {
     e.keymap.matches_layout_len(e.layout.len())
 }
 
+pub fn EditorState.keycap_label(e: EditorState, index: u64) -> str {
+    let legend = if index < e.layout.keys.len() { e.layout.keys[index].legend.clone() } else { "" }
+    if EditorState.aligned(e) {
+        match e.keymap.binding(e.layer, index) {
+            .Some(b) => key_label(b),
+            .None => ""
+        }
+    } else {
+        legend
+    }
+}
+
 pub fn EditorState.keyword_for(e: EditorState, index: u64) -> (str, str) {
     let aligned = EditorState.aligned(e)
     let legend = if index < e.layout.keys.len() { e.layout.keys[index].legend.clone() } else { "" }
@@ -866,7 +902,7 @@ pub fn EditorState.keyword_for(e: EditorState, index: u64) -> (str, str) {
     let plain: str = if aligned {
         match binding {
             .Some(b) => {
-                let lbl = key_label(b)
+                let lbl = label.clone()
                 let raw = b.trim()
                 match action_for_binding(b) {
                     .Some(a) => {
@@ -875,7 +911,7 @@ pub fn EditorState.keyword_for(e: EditorState, index: u64) -> (str, str) {
                         } else if lbl.trim().len() > 0 {
                             lbl
                         } else if raw.len() > 0 {
-                            raw
+                            raw.clone()
                         } else {
                             "unbound"
                         }
@@ -883,7 +919,7 @@ pub fn EditorState.keyword_for(e: EditorState, index: u64) -> (str, str) {
                     .None => if lbl.trim().len() > 0 {
                         lbl
                     } else if raw.len() > 0 {
-                        raw
+                        raw.clone()
                     } else {
                         "unbound"
                     }
@@ -978,16 +1014,4 @@ pub fn parse_keymap_file(path: str) -> Result<KeymapFile, str> needs { std.sys.F
     }
     let parsed = KeymapFile.parse_bytes(bytes) catch { e => return .Err(e.message()) }
     .Ok(parsed)
-}
-
-pub fn prepare_open(path: str) -> Result<(), str> needs { std.sys.Fs } {
-    match parse_keymap_file(path) {
-        .Ok(_) => {}
-        .Err(m) => return .Err(m)
-    }
-    match load_layout(path) {
-        .Ok(_) => {}
-        .Err(m) => return .Err(m)
-    }
-    .Ok(())
 }

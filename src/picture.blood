@@ -42,11 +42,35 @@ pub struct Picture {
     pub height: u32
 }
 
+pub struct SvgPicture {
+    pub svg: str
+    pub width: u32
+    pub height: u32
+}
+
+pub struct PngPicture {
+    pub png: Vec<u8>
+    pub width: u32
+    pub height: u32
+}
+
 pub fn draw(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> Picture fails { RenderError } {
     let canvas = layout_canvas(keymap, layout)?
     let svg = to_svg(canvas)
     let png = to_png(canvas)
     Picture { svg, png, width: canvas.width, height: canvas.height }
+}
+
+pub fn draw_svg(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> SvgPicture fails { RenderError } {
+    let canvas = layout_canvas(keymap, layout)?
+    let svg = to_svg(canvas)
+    SvgPicture { svg, width: canvas.width, height: canvas.height }
+}
+
+pub fn draw_png(keymap: KeymapFile, layout: Option<PhysicalLayout>) -> PngPicture fails { RenderError } {
+    let canvas = layout_canvas(keymap, layout)?
+    let png = to_png(canvas)
+    PngPicture { png, width: canvas.width, height: canvas.height }
 }
 
 fn f32_from_usize(value: u64) -> f32 {
@@ -341,11 +365,7 @@ fn encode_png(width: u32, height: u32, pixels: Vec<u8>) -> Vec<u8> {
         raw.push(0u8)
         let start = row * stride
         let end = start + stride
-        let k = start
-        while k < end {
-            raw.push(pixels[k])
-            k += 1
-        }
+        raw.push_bytes(pixels.slice(start, end))
         row += 1
     }
     let png = Vec.new<u8>()
@@ -356,11 +376,11 @@ fn encode_png(width: u32, height: u32, pixels: Vec<u8>) -> Vec<u8> {
     push_u32_be(mut ihdr, height)
     ihdr.push(8); ihdr.push(2); ihdr.push(0); ihdr.push(0); ihdr.push(0)
     let ihdr_chunk = chunk([73, 72, 68, 82], ihdr)
-    for byte in ihdr_chunk { png.push(byte) }
+    png.push_bytes(ihdr_chunk.slice(0, ihdr_chunk.len()))
     let idat_chunk = chunk([73, 68, 65, 84], zlib_store(raw))
-    for byte in idat_chunk { png.push(byte) }
+    png.push_bytes(idat_chunk.slice(0, idat_chunk.len()))
     let iend_chunk = chunk([73, 69, 78, 68], [])
-    for byte in iend_chunk { png.push(byte) }
+    png.push_bytes(iend_chunk.slice(0, iend_chunk.len()))
     png
 }
 
@@ -400,11 +420,7 @@ fn zlib_store(data: Vec<u8>) -> Vec<u8> {
         out.push(((len16 >> 8) & 255).to_u8())
         out.push((inv & 255).to_u8())
         out.push(((inv >> 8) & 255).to_u8())
-        let k = index
-        while k < end {
-            out.push(data[k])
-            k += 1
-        }
+        out.push_bytes(data.slice(index, end))
         index = end
     }
     push_u32_be(mut out, adler32(data))
@@ -422,15 +438,23 @@ fn adler32(data: Vec<u8>) -> u32 {
 }
 
 fn crc32(data: [u8]) -> u32 {
-    let crc: u32 = 4294967295u32
-    for byte in data {
-        crc = crc ^ byte.to_u32()
+    let table: [u32; 256] = [0u32; 256]
+    let t: u64 = 0
+    while t < 256 {
+        let c = t.to_u32()
         let bit: u64 = 0
         while bit < 8 {
-            let mask: u32 = if (crc & 1u32) == 1u32 { 0xEDB88320u32 } else { 0u32 }
-            crc = (crc >> 1u32) ^ mask
+            let mask: u32 = if (c & 1u32) == 1u32 { 0xEDB88320u32 } else { 0u32 }
+            c = (c >> 1u32) ^ mask
             bit += 1
         }
+        table[t] = c
+        t += 1
+    }
+    let crc: u32 = 4294967295u32
+    for byte in data {
+        let idx = ((crc ^ byte.to_u32()) & 255u32).to_u64()
+        crc = table[idx] ^ (crc >> 8u32)
     }
     crc ^ 4294967295u32
 }
