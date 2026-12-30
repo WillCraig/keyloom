@@ -248,6 +248,9 @@ test "editor fields isolate typing and board keys, update notes live, and submit
         assert k.editor.status == status_before
         assert w.focused() == binding_id()
 
+        // Layer tools live behind the Tools toggle in the header.
+        click_id(mut w, mut k, editor_root_id().child("toolbar").child("tools-toggle"))
+        step_once(mut w, k, mut sh)
         click_id(mut w, mut k, layer_name_id())
         type_ascii(mut w, mut k, "X")
         let typed_name = k.editor.layer_name.value.clone()
@@ -478,6 +481,7 @@ test "guide dismiss restores board focus and toolbar actions leave focus where i
         type_ascii(mut w, mut k, "battery")
         click_key(mut w, mut k, 0)
         assert w.focused() == binding_id()
+        step_once(mut w, k, mut sh)
         click_id(mut w, mut k, finder_id().child("picks").child("pick-0"))
         step_once(mut w, k, mut sh)
         assert k.editor.keymap.binding(0, 0) == .Some("&stp STP_BAT")
@@ -494,5 +498,38 @@ test "guide dismiss restores board focus and toolbar actions leave focus where i
         step_once(mut w, k, mut sh)
         assert !k.editor.show_guide
         assert w.focused() == board_id()
+    }
+}
+
+test "settings panel flips between dark and light themes" {
+    provide { std.sys.Host } {
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(256, 1240.0, 760.0)
+        let e = EditorState.from_source("fixtures/adv360/stock.keymap", bundled_stock())?
+        e.show_guide = false
+        let k = Keyloom.editor_state(e)
+        assert k.theme is .Dark
+        step_once(mut w, k, mut sh)
+
+        // Settings opens from the header and offers both appearances.
+        click_id(mut w, mut k, editor_root_id().child("toolbar").child("settings-toggle"))
+        step_once(mut w, k, mut sh)
+        assert k.editor.show_settings
+        click_id(mut w, mut k, editor_root_id().child("settings-panel").child("theme-light"))
+        assert k.theme is .Light
+        step_once(mut w, k, mut sh)
+        assert w.node_count() > 0
+        click_id(mut w, mut k, editor_root_id().child("settings-panel").child("theme-dark"))
+        assert k.theme is .Dark
+        step_once(mut w, k, mut sh)
+
+        // Tools opens the layer, quick-layout and replace rows.
+        click_id(mut w, mut k, editor_root_id().child("toolbar").child("tools-toggle"))
+        step_once(mut w, k, mut sh)
+        assert k.editor.show_tools
+        match w.rect_of(editor_root_id().child("layer-actions").child("layer-name")) {
+            .Some(_) => assert true
+            .None => assert false
+        }
     }
 }
