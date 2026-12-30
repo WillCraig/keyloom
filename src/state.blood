@@ -31,6 +31,12 @@ pub enum Screen {
 }
 
 @derive(Copy, Eq)
+pub enum Theme {
+    Dark
+    Light
+}
+
+@derive(Copy, Eq)
 pub enum FocusTarget {
     None
     Board
@@ -92,6 +98,8 @@ pub struct EditorState {
     pub picks: Vec<Pick>
     pub status: str
     pub show_guide: bool
+    pub show_tools: bool
+    pub show_settings: bool
     pub close_prompt: bool
     pub disk: str
     pub bundled: bool
@@ -103,6 +111,7 @@ pub struct Keyloom {
     pub welcome: WelcomeState
     pub editor: EditorState
     pub last_focus: FocusTarget
+    pub theme: Theme
 }
 
 pub fn guide_steps() -> [str; 4] {
@@ -140,6 +149,8 @@ pub fn EditorState.from_source(path: str, source: str) -> EditorState fails { Pa
         picks: picks_for_query("")
         status: ""
         show_guide: true
+        show_tools: false
+        show_settings: false
         close_prompt: false
         disk
         bundled: true
@@ -178,6 +189,8 @@ pub fn EditorState.open(path: str) -> Result<EditorState, str> needs { std.sys.F
         picks: picks_for_query("")
         status: ""
         show_guide: !guide_is_dismissed(path)
+        show_tools: false
+        show_settings: false
         close_prompt: false
         disk
         bundled
@@ -221,6 +234,8 @@ pub fn Keyloom.dummy_editor() -> EditorState {
         picks: picks_for_query("")
         status: ""
         show_guide: false
+        show_tools: false
+        show_settings: false
         close_prompt: false
         disk: source.clone()
         bundled: true
@@ -234,6 +249,7 @@ pub fn Keyloom.welcome() -> Keyloom {
         welcome: WelcomeState { path: ui.TextField {}, status: "Open a keymap." }
         editor: Keyloom.dummy_editor()
         last_focus: .None
+        theme: .Dark
     }
 }
 
@@ -243,6 +259,7 @@ pub fn Keyloom.editor_state(move editor: EditorState) -> Keyloom {
         welcome: WelcomeState { path: ui.TextField {}, status: "Open a keymap." }
         editor
         last_focus: .Board
+        theme: .Dark
     }
 }
 
